@@ -1,5 +1,8 @@
 /**
  * Create web/server/.venv if missing and pip install -e web/server.
+ *
+ * Uses the first available Python launcher: $PYTHON, python, python3, or
+ * `py -3` on Windows (the bare `python` command is not always on PATH).
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -24,8 +27,30 @@ function run(cmd, args, opts = {}) {
   }
 }
 
+function findPython() {
+  const candidates = [
+    { cmd: process.env.PYTHON, args: [] },
+    { cmd: 'python', args: [] },
+    { cmd: 'python3', args: [] },
+    { cmd: 'py', args: ['-3'] },
+  ].filter((candidate) => candidate.cmd);
+
+  for (const candidate of candidates) {
+    const check = spawnSync(candidate.cmd, [...candidate.args, '-c', 'import sys; print(sys.version)'], {
+      encoding: 'utf8',
+    });
+    if (check.status === 0) {
+      return candidate;
+    }
+  }
+
+  console.error('Could not find Python 3. Set PYTHON=/path/to/python3 or install it and retry.');
+  process.exit(1);
+}
+
 if (!existsSync(py)) {
-  run('python', ['-m', 'venv', venvDir], { cwd: root });
+  const { cmd, args } = findPython();
+  run(cmd, [...args, '-m', 'venv', venvDir], { cwd: root });
 }
 
 run(py, ['-m', 'pip', 'install', '-U', 'pip']);

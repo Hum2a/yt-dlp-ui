@@ -1,17 +1,16 @@
-"""Start yt-dlp downloads via YoutubeDL API (allowlisted user options)."""
+"""Download API: start jobs, poll progress, cancel and remove them."""
 
 from __future__ import annotations
 
 import logging
-import traceback
-from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app import jobs, storage
+from app.engine import ffmpeg_info
 from app.terminal import _URL_RE
-from app.ydl_opts import build_ytdl_opts
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -24,72 +23,64 @@ class DownloadBody(BaseModel):
 
 
 def _validate_urls(urls: list[str]) -> None:
-    for u in urls:
-        if not _URL_RE.match(u):
+    for url in urls:
+        if not _URL_RE.match(url):
             raise HTTPException(
                 status_code=400,
-                detail=f'Only http(s) URLs are allowed: {u[:120]!r}',
+                detail=f'Only http(s) URLs are allowed: {url[:120]!r}',
             )
 
 
-def _output_dir() -> Path:
-    import os
-
-    server_root = Path(__file__).resolve().parents[1]
-    raw = os.environ.get('YTDLP_DOWNLOAD_DIR', '').strip()
-    if raw:
-        return Path(raw).expanduser().resolve()
-    return (server_root / 'data' / 'downloads').resolve()
-
-
-def _append_log(log_path: Path, text: str) -> None:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open('a', encoding='utf-8', errors='replace') as f:
-        f.write(text)
-
-
-def _run_ytdlp_download(urls: list[str], options: dict[str, Any]) -> None:
-    out_dir = _output_dir()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    log_path = out_dir / 'yt-dlp-web.log'
-
-    try:
-        opts = build_ytdl_opts(options, out_dir)
-    except Exception as e:
-        _append_log(log_path, f'\n[opts error] {e!r}\n')
-        logger.exception('build_ytdl_opts failed')
-        return
-
-    _append_log(log_path, f'\n--- job start urls={urls!r} ---\n')
-
-    try:
-        import yt_dlp
-    except ImportError as e:
-        _append_log(log_path, f'\n[import error] {e!r}\n')
-        return
-
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download(urls)
-    except Exception as e:
-        tb = traceback.format_exc()
-        _append_log(log_path, f'\n[download error] {e!r}\n{tb[-16000:]}\n')
-        logger.exception('YoutubeDL.download failed')
-
-
 @router.post('/download')
-def start_download(body: DownloadBody, background_tasks: BackgroundTasks) -> dict:
-    _validate_urls(body.urls)
+def start_download(body: DownloadBody) -> dict[str, Any]:
+    urls = [url.strip() for url in body.urls if url.strip()]
+    _validate_urls(urls)
+    if not urls:
+        raise HTTPException(status_code=400, detail='No URLs supplied.')
     if len(body.options) > 120:
         raise HTTPException(status_code=400, detail='Too many option keys.')
-    out_dir = _output_dir()
-    log_path = out_dir / 'yt-dlp-web.log'
-    background_tasks.add_task(_run_ytdlp_download, list(body.urls), dict(body.options))
+    if body.options.get('extract_audio') and not ffmpeg_info()['available']:
+        raise HTTPException(
+            status_code=400,
+            detail='Audio extraction needs FFmpeg on the server. Install FFmpeg or use the '
+            '"Audio only (no remux)" format preset instead.',
+        )
+
+    job = jobs.start_job(urls, dict(body.options))
     return {
         'ok': True,
         'accepted': True,
-        'url_count': len(body.urls),
-        'output_dir': str(out_dir),
-        'log_file': str(log_path),
-        'message': 'Download started in the background. Files appear in output_dir when finished; errors append to log_file.',
+        'job': job.snapshot(detail=True),
+        'url_count': len(urls),
+        'output_dir': str(storage.download_dir()),
+        'log_file': str(storage.job_log_path(job.id)),
+        'message': 'Download queued. Watch progress on the Jobs page.',
     }
+
+
+@router.get('/jobs')
+def api_jobs() -> dict[str, Any]:
+    return {'ok': True, 'jobs': jobs.list_jobs()}
+
+
+@router.get('/jobs/{job_id}')
+def api_job(job_id: str) -> dict[str, Any]:
+    job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail='Job not found')
+    return {'ok': True, 'job': job.snapshot(detail=True)}
+
+
+@router.post('/jobs/{job_id}/cancel')
+def api_job_cancel(job_id: str) -> dict[str, Any]:
+    job = jobs.cancel_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail='Job not found')
+    return {'ok': True, 'job': job.snapshot(detail=True)}
+
+
+@router.delete('/jobs/{job_id}')
+def api_job_delete(job_id: str) -> dict[str, Any]:
+    if not jobs.delete_job(job_id):
+        raise HTTPException(status_code=409, detail='Job is still running or does not exist')
+    return {'ok': True, 'id': job_id}

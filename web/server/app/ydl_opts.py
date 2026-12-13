@@ -18,6 +18,29 @@ _MERGE_FORMATS = frozenset({'mp4', 'mkv', 'webm', 'mov', 'flv', 'avi'})
 
 _AUDIO_CODECS = frozenset({'best', 'mp3', 'm4a', 'opus', 'vorbis', 'wav', 'flac', 'alac', 'aac'})
 
+# Curated power-user knobs accepted through ``extra_options`` (never pass
+# arbitrary YoutubeDL keys from a browser form).
+_EXTRA_BOOL = frozenset(
+    {
+        'writecomments',
+        'embedmetadata',
+        'keepvideo',
+        'live_from_start',
+        'write_all_thumbnails',
+        'playlist_reverse',
+        'playlist_random',
+    }
+)
+_EXTRA_INT: dict[str, tuple[int, int]] = {
+    'ratelimit': (0, 10_000_000_000),
+    'min_filesize': (0, 10**12),
+    'max_filesize': (0, 10**12),
+    'sleep_interval': (0, 600),
+    'max_sleep_interval': (0, 600),
+    'sleep_interval_subtitles': (0, 600),
+}
+_EXTRA_DATE = frozenset({'dateafter', 'datebefore'})
+
 
 def _as_bool(v: Any) -> bool | None:
     if isinstance(v, bool):
@@ -76,7 +99,12 @@ def _subtitle_langs(v: Any) -> list[str] | None:
     return out or None
 
 
-def build_ytdl_opts(user: dict[str, Any] | None, out_dir: Path) -> dict[str, Any]:
+def build_ytdl_opts(
+    user: dict[str, Any] | None,
+    out_dir: Path,
+    *,
+    ffmpeg_available: bool = True,
+) -> dict[str, Any]:
     """
     Build kwargs for ``YoutubeDL``. User-controlled keys are allowlisted; output always stays under ``out_dir``.
     """
@@ -97,7 +125,15 @@ def build_ytdl_opts(user: dict[str, Any] | None, out_dir: Path) -> dict[str, Any
     if preset not in _FORMAT_PRESETS:
         preset = 'best'
     custom = _as_str(user.get('format_custom'), 500)
-    out['format'] = custom if custom else _FORMAT_PRESETS[preset]
+    if custom:
+        out['format'] = custom
+    elif not ffmpeg_available and preset != 'audio':
+        # Merging separate video+audio streams needs FFmpeg; fall back to the
+        # best progressive stream instead of failing the whole download.
+        height = {'best_1080': 1080, 'best_720': 720, 'best_480': 480}.get(preset)
+        out['format'] = f'b[height<={height}]/b' if height else 'b'
+    else:
+        out['format'] = _FORMAT_PRESETS[preset]
 
     nop = _as_bool(user.get('noplaylist'))
     if nop is True:
@@ -137,6 +173,34 @@ def build_ytdl_opts(user: dict[str, Any] | None, out_dir: Path) -> dict[str, Any
         out['writeinfojson'] = True
     if _as_bool(user.get('writedescription')) is True:
         out['writedescription'] = True
+
+    # --- download archive (avoid re-downloading the same item) ---
+    if _as_bool(user.get('use_download_archive')) is True:
+        out['download_archive'] = str((out_dir / '.download-archive.txt').resolve())
+
+    # --- curated extra options ---
+    extra = user.get('extra_options')
+    if isinstance(extra, dict):
+        for key in _EXTRA_BOOL:
+            if _as_bool(extra.get(key)) is True:
+                out[key] = True
+        for key, (lo, hi) in _EXTRA_INT.items():
+            value = _as_int(extra.get(key), lo=lo, hi=hi)
+            if value is not None:
+                out[key] = value
+        for key in _EXTRA_DATE:
+            value = _as_str(extra.get(key), 8)
+            if value and re.match(r'^\d{8}$', value):
+                out[key] = value
+        sort = extra.get('format_sort')
+        if isinstance(sort, str):
+            parts = [part.strip() for part in sort.split(',') if part.strip()]
+            if parts and all(re.match(r'^[\w.:+\-]+$', part) for part in parts):
+                out['format_sort'] = parts[:16]
+        elif isinstance(sort, list):
+            parts = [str(part).strip() for part in sort if str(part).strip()]
+            if parts and all(re.match(r'^[\w.:+\-]+$', part) for part in parts):
+                out['format_sort'] = parts[:16]
 
     # --- SponsorBlock ---
     if _as_bool(user.get('no_sponsorblock')) is True:

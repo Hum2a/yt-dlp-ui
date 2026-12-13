@@ -8,6 +8,8 @@
     "dev:client:fresh": "node scripts/clear-vite-cache.mjs && npm run dev:client",
     "dev:server": "node scripts/run-dev-server.mjs",
     "dev": "concurrently -n client,server -c cyan,magenta \"npm run dev:client\" \"npm run dev:server\"",
+    "build:web": "npm --prefix web/client run build",
+    "start:web": "node scripts/run-server.mjs",
     "generate:catalog": "node scripts/run-generate-catalog.mjs"
   },
   "devDependencies": {

@@ -1,0 +1,22 @@
+# Render blueprint: one Docker web service that serves both the API and the SPA.
+# Deploy with: Render Dashboard -> New -> Blueprint -> point at this repo.
+services:
+  - type: web
+    name: ytdlp-studio
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: downloads
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: YTDLP_DOWNLOAD_DIR
+        value: /data/downloads
+      - key: YTDLP_CORS_ORIGINS
+        value: https://downloader.humza.website
+      - key: YTDLP_ENGINE
+        value: auto

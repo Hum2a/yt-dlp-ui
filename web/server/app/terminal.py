@@ -12,6 +12,8 @@ Security model:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import optparse
 import os
 import re
@@ -23,6 +25,8 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+
+from app.engine import configure_engine
 
 router = APIRouter()
 
@@ -55,9 +59,7 @@ class TerminalRunBody(BaseModel):
 
 
 def _ensure_ytdlp_importable() -> None:
-    root = str(_REPO_ROOT)
-    if root not in sys.path:
-        sys.path.insert(0, root)
+    configure_engine()
 
 
 @lru_cache(maxsize=1)
@@ -72,10 +74,12 @@ def _parser_and_defaults():
 
 def _merge_env() -> dict:
     env = os.environ.copy()
-    sep = ';' if sys.platform == 'win32' else ':'
-    root = str(_REPO_ROOT)
-    cur = env.get('PYTHONPATH', '').strip()
-    env['PYTHONPATH'] = root if not cur else f'{root}{sep}{cur}'
+    engine = configure_engine()
+    if engine['source'] == 'bundled':
+        sep = ';' if sys.platform == 'win32' else ':'
+        root = str(_REPO_ROOT)
+        cur = env.get('PYTHONPATH', '').strip()
+        env['PYTHONPATH'] = root if not cur else f'{root}{sep}{cur}'
     return env
 
 
@@ -124,6 +128,16 @@ def _assert_safe_opts(user_opts, default_opts) -> None:
             )
 
 
+def _cap_output(out: str, err: str) -> tuple[str, str, bool]:
+    truncated = False
+    if len(out) + len(err) > _MAX_OUTPUT_CHARS:
+        truncated = True
+        half = _MAX_OUTPUT_CHARS // 2
+        out = out[:half] + '\n… [stdout truncated] …\n'
+        err = err[:half] + '\n… [stderr truncated] …\n'
+    return out, err, truncated
+
+
 def run_sanitized_line(line: str) -> dict:
     raw = line.strip()
     if not raw:
@@ -147,10 +161,23 @@ def run_sanitized_line(line: str) -> dict:
     _reject_bad_tokens(argv)
 
     parser, default_opts = _parser_and_defaults()
+    parsed_out = io.StringIO()
+    parsed_err = io.StringIO()
     try:
-        user_opts, urls = parser.parse_args(argv)
+        with contextlib.redirect_stdout(parsed_out), contextlib.redirect_stderr(parsed_err):
+            user_opts, urls = parser.parse_args(argv)
     except optparse.OptParseError as e:
         raise HTTPException(status_code=400, detail=str(e).strip()) from e
+    except SystemExit as e:
+        # ``--version`` and ``--help`` answer directly from optparse and exit.
+        out, err, truncated = _cap_output(parsed_out.getvalue(), parsed_err.getvalue())
+        return {
+            'returncode': int(e.code or 0) if str(e.code or 0).lstrip('-').isdigit() else 0,
+            'stdout': out,
+            'stderr': err,
+            'truncated': truncated,
+            'argv_display': ['yt-dlp', *argv],
+        }
 
     _assert_safe_opts(user_opts, default_opts)
     _validate_urls(urls)
@@ -172,12 +199,7 @@ def run_sanitized_line(line: str) -> dict:
 
     out = proc.stdout or ''
     err = proc.stderr or ''
-    truncated = False
-    if len(out) + len(err) > _MAX_OUTPUT_CHARS:
-        truncated = True
-        half = _MAX_OUTPUT_CHARS // 2
-        out = out[:half] + '\n… [stdout truncated] …\n'
-        err = err[:half] + '\n… [stderr truncated] …\n'
+    out, err, truncated = _cap_output(out, err)
 
     return {
         'returncode': proc.returncode,

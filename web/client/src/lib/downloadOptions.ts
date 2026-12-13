@@ -29,6 +29,8 @@ export type DownloadOptionsState = {
   concurrentFragments: string;
   geoBypass: boolean;
   geoBypassCountry: string;
+  useDownloadArchive: boolean;
+  extraOptionsJson: string;
 };
 
 export const defaultDownloadOptions = (): DownloadOptionsState => ({
@@ -61,6 +63,8 @@ export const defaultDownloadOptions = (): DownloadOptionsState => ({
   concurrentFragments: '',
   geoBypass: false,
   geoBypassCountry: '',
+  useDownloadArchive: true,
+  extraOptionsJson: '',
 });
 
 export function downloadOptionsToApiPayload(o: DownloadOptionsState): Record<string, unknown> {
@@ -79,6 +83,7 @@ export function downloadOptionsToApiPayload(o: DownloadOptionsState): Record<str
     prefer_free_formats: o.preferFreeFormats,
     restrictfilenames: o.restrictFilenames,
     geo_bypass: o.geoBypass,
+    use_download_archive: o.useDownloadArchive,
   };
 
   if (o.formatCustom.trim()) {
@@ -135,6 +140,16 @@ export function downloadOptionsToApiPayload(o: DownloadOptionsState): Record<str
   }
   if (o.geoBypassCountry.trim()) {
     payload.geo_bypass_country = o.geoBypassCountry.trim().toUpperCase();
+  }
+  if (o.extraOptionsJson.trim()) {
+    try {
+      const parsed = JSON.parse(o.extraOptionsJson) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        payload.extra_options = parsed;
+      }
+    } catch {
+      /* Invalid JSON is ignored; Advanced page shows the parse error. */
+    }
   }
 
   return payload;
