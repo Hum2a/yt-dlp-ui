@@ -127,24 +127,71 @@ Wrangler needs `CLOUDFLARE_API_TOKEN` (Pages: Edit) and
 
 ---
 
-## 3. Tunnel to your own machine
+## 3. Cloudflare Tunnel to your own machine (current setup)
 
-If the downloader should keep writing to the PC's disk:
+This is what `downloader.humza.website` runs on today: the API is local, and a
+Cloudflare Tunnel publishes it. Files stay on the PC's disk.
 
-```bash
-cloudflared tunnel create ytdlp
-cloudflared tunnel route dns ytdlp downloader.humza.website
-cloudflared tunnel run --url http://127.0.0.1:8010 ytdlp
+| Piece | Value |
+|-------|-------|
+| Tunnel | `ytdlp-studio` (`aa38cc9f-9e77-48fe-985f-71652fdfd991`) |
+| Public hostname | `downloader.humza.website` (proxied CNAME, created by `cloudflared`) |
+| Origin | `http://127.0.0.1:8010` |
+| Tunnel config | `%USERPROFILE%\.cloudflared\config.yml` |
+| Binary | `%USERPROFILE%\Tools\cloudflared\cloudflared.exe` |
+| Logs | `%LOCALAPPDATA%\ytdlp-studio\logs` |
+
+### Start / stop
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-public.ps1
+powershell -ExecutionPolicy Bypass -File scripts\stop-public.ps1
 ```
 
-Run the production server first:
+`start-public.ps1` starts uvicorn on `127.0.0.1:8010` if it is not already
+listening, then runs the tunnel, both hidden. It is registered as the logon
+scheduled task **yt-dlp studio**, so the site comes back after a reboot.
 
-```bash
-npm run build:web
-npm run start:web        # or: cd web/server && uvicorn app.main:app --port 8010
+### Recreating the tunnel from scratch
+
+```powershell
+cloudflared tunnel login                                   # pick the humza.website zone
+cloudflared tunnel create ytdlp-studio
+cloudflared tunnel route dns ytdlp-studio downloader.humza.website
+cloudflared tunnel run ytdlp-studio
 ```
 
-The machine must stay on; a tunnel gives no uptime guarantee.
+`config.yml` needs the ingress rule:
+
+```yaml
+tunnel: aa38cc9f-9e77-48fe-985f-71652fdfd991
+credentials-file: C:\Users\Humza\.cloudflared\aa38cc9f-9e77-48fe-985f-71652fdfd991.json
+
+ingress:
+  - hostname: downloader.humza.website
+    service: http://127.0.0.1:8010
+  - service: http_status:404
+```
+
+### Login required
+
+Because this server can write and delete files and run yt-dlp on the host, the
+API is behind HTTP Basic auth. Credentials live in `web/server/.env` (ignored by
+git):
+
+```
+YTDLP_AUTH=studio:<password>
+```
+
+`/healthz` stays open for probes and Cloudflare health checks. Because the
+password is inside the cloudflared handshake, Cloudflare's edge sees the
+`Authorization` header — use **Always Use HTTPS** and keep the tunnel
+certificate in `%USERPROFILE%\.cloudflared\`.
+
+Rotate the password by editing `web/server/.env` and restarting the server.
+
+The machine must stay on; a tunnel gives no uptime guarantee. If it sleeps or
+loses network, Cloudflare returns error 1033.
 
 ---
 
@@ -171,6 +218,7 @@ Environment templates:
 | `YTDLP_DOWNLOAD_DIR` | Absolute download directory (default `web/server/data/downloads`) |
 | `YTDLP_CORS_ORIGINS` | Comma-separated allowed browser origins |
 | `YTDLP_ENGINE` | `auto` (default), `installed`, or `bundled` |
+| `YTDLP_AUTH` | `user:password` to require HTTP Basic auth (also `YTDLP_AUTH_USER` / `YTDLP_AUTH_PASS`) |
 | `YTDLP_ANALYTICS_DB` | Optional SQLite path for first-party analytics |
 | `PORT` | Port Render/Fly inject; defaults to `8000` |
 

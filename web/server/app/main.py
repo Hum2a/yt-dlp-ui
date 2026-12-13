@@ -1,3 +1,6 @@
+import base64
+import binascii
+import hmac
 import os
 from pathlib import Path
 
@@ -12,9 +15,9 @@ from app.engine import configure_engine, runtime_info  # noqa: E402
 
 _ENGINE = configure_engine()
 
-from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.responses import FileResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 from app.download import router as download_router  # noqa: E402
@@ -54,6 +57,61 @@ async def security_headers(request, call_next):
     response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
     response.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
     return response
+
+
+# ---------------------------------------------------------------------------
+# Optional HTTP Basic auth.
+#
+# This server can delete files and run yt-dlp on the host, so exposing it on a
+# public hostname without a gate is a bad idea. Set ``YTDLP_AUTH="user:pass"``
+# (or YTDLP_AUTH_USER / YTDLP_AUTH_PASS) to require a login. ``/healthz`` stays
+# open so uptime probes and Cloudflare health checks keep working.
+# ---------------------------------------------------------------------------
+def _resolve_auth() -> tuple[str, str] | None:
+    raw = os.environ.get('YTDLP_AUTH', '').strip()
+    if raw and ':' in raw:
+        user, _, password = raw.partition(':')
+        if user and password:
+            return user, password
+    user = os.environ.get('YTDLP_AUTH_USER', '').strip()
+    password = os.environ.get('YTDLP_AUTH_PASS', '').strip()
+    if user and password:
+        return user, password
+    return None
+
+
+_AUTH = _resolve_auth()
+
+
+@app.get('/healthz', include_in_schema=False)
+def healthz() -> dict:
+    return {'ok': True}
+
+
+@app.middleware('http')
+async def require_auth(request: Request, call_next):
+    if _AUTH is None or request.url.path == '/healthz':
+        return await call_next(request)
+
+    expected_user, expected_password = _AUTH
+    header = request.headers.get('authorization', '')
+    if header[:6].lower() == 'basic ':
+        try:
+            decoded = base64.b64decode(header[6:].strip()).decode('utf-8')
+        except (binascii.Error, UnicodeDecodeError):
+            decoded = ''
+        user, _, password = decoded.partition(':')
+        if hmac.compare_digest(user, expected_user) and hmac.compare_digest(
+            password, expected_password
+        ):
+            return await call_next(request)
+
+    return Response(
+        status_code=401,
+        content='Authentication required.\n',
+        headers={'WWW-Authenticate': 'Basic realm="yt-dlp studio", charset="UTF-8"'},
+        media_type='text/plain',
+    )
 
 app.include_router(terminal_router, prefix='/api')
 app.include_router(download_router, prefix='/api')
