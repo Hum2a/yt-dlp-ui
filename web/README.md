@@ -21,3 +21,16 @@ npm run dev            # client + server
 ```
 
 Do not commit real `.env` files; they are gitignored under `client/` and `server/`.
+
+## Tests (web client)
+
+The React client has a Vitest suite for its pure helpers in
+`client/src/lib/*.test.ts` (`downloadOptions`, `format`, `youtube`). It needs no
+browser, backend or network access:
+
+```bash
+npm --prefix web/client install   # once
+npm --prefix web/client test
+```
+
+`npm run build` type-checks the test files too, because `tsc -b` includes `src`.
