@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import os
+import re
 import time
 from pathlib import Path
-from typing import Iterable
+from collections.abc import Iterable
 
 from app.engine import _download_dir
 
 _SKIP_DIRS = {'.git', '__pycache__', 'node_modules'}
 _AUDIO_EXT = {'.m4a', '.mp3', '.opus', '.ogg', '.flac', '.wav', '.aac', '.webm'}
+_DRIVE_RE = re.compile(r'^[A-Za-z]:')
 
 
 def download_dir() -> Path:
@@ -22,8 +23,12 @@ def download_dir() -> Path:
 def safe_join(relative: str) -> Path:
     """Resolve ``relative`` under the download dir, rejecting escapes."""
     root = download_dir()
-    raw = (relative or '').replace('\\', '/').strip('/')
-    candidate = (root / raw).resolve()
+    text = (relative or '').replace('\\', '/')
+    # Reject absolute paths outright instead of silently re-rooting them under
+    # the download directory (a leading slash used to be stripped).
+    if text.startswith('/') or _DRIVE_RE.match(text):
+        raise ValueError('Absolute paths are not allowed')
+    candidate = (root / text).resolve()
     if candidate != root and root not in candidate.parents:
         raise ValueError('Path escapes the download directory')
     return candidate

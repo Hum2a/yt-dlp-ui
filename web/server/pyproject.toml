@@ -15,9 +15,19 @@ dependencies = [
     "imageio-ffmpeg>=0.5.1",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.1",
+    "httpx>=0.27",
+]
+
 [project.scripts]
 ytdlp-aggregate-analytics = "analytics.cli:main"
 ytdlp-web-server = "app.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["analytics", "app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra"]
