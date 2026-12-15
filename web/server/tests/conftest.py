@@ -7,6 +7,7 @@ the production login gate.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -16,6 +17,12 @@ import pytest
 SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
+
+# The repository's own pytest run (``devscripts/run_tests.py``) collects every
+# test file in the tree without installing the web app's dependencies. Skip
+# this directory there instead of failing collection with ModuleNotFoundError.
+_WEB_DEPS = ('fastapi', 'dotenv', 'httpx')
+collect_ignore_glob = [] if all(importlib.util.find_spec(name) for name in _WEB_DEPS) else ['*.py']
 
 # Import-time settings in app.main read these once, so clear them first.
 for _name in ('YTDLP_AUTH', 'YTDLP_AUTH_USER', 'YTDLP_AUTH_PASS'):
