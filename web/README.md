@@ -50,3 +50,16 @@ and path-traversal rejection (`app/files.py`, `app/storage.py`), the sanitized
 CLI terminal (`app/terminal.py`), metadata preview normalisation
 (`app/preview.py`) and the health/auth helpers (`app/main.py`).
 
+## Tests (web client)
+
+The React client has a Vitest suite for its pure helpers in
+`client/src/lib/*.test.ts` (`downloadOptions`, `format`, `youtube`). It needs no
+browser, backend or network access:
+
+```bash
+npm --prefix web/client install   # once
+npm --prefix web/client test
+```
+
+`npm run build` type-checks the test files too, because `tsc -b` includes `src`.
+
