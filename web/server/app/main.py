@@ -1,5 +1,6 @@
 import base64
 import binascii
+import contextlib
 import hmac
 import os
 from pathlib import Path
@@ -19,13 +20,22 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
+from starlette.routing import Route  # noqa: E402
 
 from app.download import router as download_router  # noqa: E402
 from app.files import router as files_router  # noqa: E402
+from app.mcp_server import mcp_runtime  # noqa: E402
 from app.preview import router as preview_router  # noqa: E402
 from app.terminal import router as terminal_router  # noqa: E402
 
-app = FastAPI(title='yt-dlp Web API', version='0.2.0')
+
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    async with mcp_runtime.lifespan():
+        yield
+
+
+app = FastAPI(title='yt-dlp Web API', version='0.2.0', lifespan=_lifespan)
 
 _default_origins = [
     'http://127.0.0.1:5173',
@@ -88,9 +98,21 @@ def healthz() -> dict:
     return {'ok': True}
 
 
+def _is_basic_auth_exempt(path: str) -> bool:
+    if path == '/healthz':
+        return True
+    # MCP uses its own per-agent Bearer token authentication (rejects Basic).
+    if path == '/api/mcp' or path == '/api/mcp/':
+        return True
+    # Signed file download links verify HMAC signature + expiry in the handler.
+    if path.startswith('/api/files/signed/'):
+        return True
+    return False
+
+
 @app.middleware('http')
 async def require_auth(request: Request, call_next):
-    if _AUTH is None or request.url.path == '/healthz':
+    if _AUTH is None or _is_basic_auth_exempt(request.url.path):
         return await call_next(request)
 
     expected_user, expected_password = _AUTH
@@ -117,6 +139,21 @@ app.include_router(terminal_router, prefix='/api')
 app.include_router(download_router, prefix='/api')
 app.include_router(preview_router, prefix='/api')
 app.include_router(files_router, prefix='/api')
+
+
+class _McpAsgiApp:
+    async def __call__(self, scope, receive, send):
+        await mcp_runtime.handle_asgi(scope, receive, send)
+
+
+# Register exact ASGI routes for /api/mcp (and /api/mcp/) without 307 redirect.
+_mcp_asgi = _McpAsgiApp()
+app.router.routes.append(
+    Route('/api/mcp', endpoint=_mcp_asgi, methods=['GET', 'POST', 'DELETE', 'HEAD', 'OPTIONS'], include_in_schema=False)
+)
+app.router.routes.append(
+    Route('/api/mcp/', endpoint=_mcp_asgi, methods=['GET', 'POST', 'DELETE', 'HEAD', 'OPTIONS'], include_in_schema=False)
+)
 
 
 @app.get('/api/health')

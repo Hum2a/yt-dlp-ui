@@ -4,9 +4,9 @@
 $port = 8010
 
 $listeners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
-foreach ($pid in ($listeners.OwningProcess | Sort-Object -Unique)) {
-    Write-Host "Stopping API process $pid ..."
-    taskkill /PID $pid /F /T | Out-Null
+foreach ($procId in ($listeners.OwningProcess | Sort-Object -Unique)) {
+    Write-Host "Stopping API process $procId ..."
+    taskkill /PID $procId /F /T | Out-Null
 }
 
 Get-Process cloudflared -ErrorAction SilentlyContinue | ForEach-Object {

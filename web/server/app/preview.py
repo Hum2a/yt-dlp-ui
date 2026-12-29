@@ -123,6 +123,38 @@ def _normalise(info: dict[str, Any], source_url: str) -> dict[str, Any]:
     }
 
 
+def extract_preview(url: str, *, ydl: Any = None) -> dict[str, Any]:
+    """Fetch normalised video/playlist metadata for one URL without downloading."""
+    import yt_dlp
+
+    def _run(client: Any) -> dict[str, Any]:
+        try:
+            info = client.extract_info(url, download=False)
+        except Exception as exc:  # noqa: BLE001 - report per URL to the caller
+            return {'ok': False, 'kind': 'error', 'url': url, 'error': str(exc)}
+        if not info:
+            return {'ok': False, 'kind': 'error', 'url': url, 'error': 'No metadata returned'}
+        normalised = _normalise(info, url)
+        normalised['url'] = url
+        return normalised
+
+    if ydl is not None:
+        return _run(ydl)
+
+    opts = {
+        'quiet': True,
+        'no_warnings': True,
+        'skip_download': True,
+        'noprogress': True,
+        'extract_flat': 'in_playlist',
+        'socket_timeout': 25,
+        'cachedir': False,
+        'ignoreerrors': True,
+    }
+    with yt_dlp.YoutubeDL(opts) as client:
+        return _run(client)
+
+
 @router.post('/preview')
 def api_preview(body: PreviewBody) -> dict[str, Any]:
     urls = [url.strip() for url in body.urls if url.strip()]
@@ -149,16 +181,6 @@ def api_preview(body: PreviewBody) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     with yt_dlp.YoutubeDL(opts) as ydl:
         for url in urls:
-            try:
-                info = ydl.extract_info(url, download=False)
-            except Exception as exc:  # noqa: BLE001 - report per URL to the UI
-                items.append({'ok': False, 'kind': 'error', 'url': url, 'error': str(exc)})
-                continue
-            if not info:
-                items.append({'ok': False, 'kind': 'error', 'url': url, 'error': 'No metadata returned'})
-                continue
-            normalised = _normalise(info, url)
-            normalised['url'] = url
-            items.append(normalised)
+            items.append(extract_preview(url, ydl=ydl))
 
     return {'ok': True, 'items': items}

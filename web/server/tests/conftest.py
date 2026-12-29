@@ -49,10 +49,11 @@ def clean_jobs():
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.main import app
+    from app import main as main_module
 
-    with TestClient(app) as test_client:
+    monkeypatch.setattr(main_module, '_AUTH', None)
+    with TestClient(main_module.app) as test_client:
         yield test_client

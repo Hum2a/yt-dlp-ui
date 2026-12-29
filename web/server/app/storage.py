@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import time
 from pathlib import Path
@@ -34,17 +36,62 @@ def safe_join(relative: str) -> Path:
     return candidate
 
 
+def file_id_for_relpath(relpath: str) -> str:
+    """Deterministic, path-safe identifier for a relative path under download dir."""
+    norm = relpath.replace('\\', '/').strip('/')
+    return hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]
+
+
 def _file_info(path: Path) -> dict[str, object]:
     stat = path.stat()
     ext = path.suffix.lower()
+    relpath = path.relative_to(download_dir()).as_posix()
     return {
+        'file_id': file_id_for_relpath(relpath),
         'name': path.name,
-        'relpath': path.relative_to(download_dir()).as_posix(),
+        'relpath': relpath,
         'size': stat.st_size,
         'mtime': int(stat.st_mtime),
         'ext': ext.lstrip('.'),
         'kind': 'audio' if ext in _AUDIO_EXT else 'video' if ext in {'.mp4', '.mkv', '.mov', '.avi', '.flv'} else 'other',
     }
+
+
+def resolve_file_id(file_id: str) -> tuple[dict[str, object], Path] | None:
+    """Look up a non-hidden downloaded file by its deterministic ``file_id``."""
+    cleaned = (file_id or '').strip().lower()
+    if not cleaned:
+        return None
+    for item in list_files():
+        if item.get('file_id') == cleaned:
+            target = safe_join(str(item['relpath']))
+            if target.is_file():
+                return item, target
+    return None
+
+
+def total_disk_usage() -> int:
+    """Total bytes used by non-hidden files in the download directory."""
+    return sum(int(item['size']) for item in list_files())
+
+
+def cleanup_expired_files(retention_days: float = 7.0) -> list[str]:
+    """Delete downloaded files older than ``retention_days``. Returns deleted relpaths."""
+    if retention_days <= 0:
+        return []
+    cutoff = time.time() - (retention_days * 86400.0)
+    deleted: list[str] = []
+    for item in list_files():
+        if int(item['mtime']) >= cutoff:
+            continue
+        try:
+            target = safe_join(str(item['relpath']))
+            if target.is_file():
+                target.unlink()
+                deleted.append(str(item['relpath']))
+        except (OSError, ValueError):
+            continue
+    return deleted
 
 
 def describe_file(path: Path) -> dict[str, object]:
