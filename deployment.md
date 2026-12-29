@@ -195,6 +195,104 @@ loses network, Cloudflare returns error 1033.
 
 ---
 
+## 4. Remote MCP Server (`/api/mcp`)
+
+AI agents can connect to yt-dlp Studio remotely over Streamable HTTP MCP at:
+
+```
+https://downloader.humza.website/api/mcp
+```
+
+MCP authentication is separate from the web UI's HTTP Basic auth. Each agent gets
+its own Bearer token; only SHA-256 hashes are stored in `YTDLP_MCP_KEYS_JSON` in
+`web/server/.env`.
+
+### Client connector config
+
+Set `YTDLP_MCP_TOKEN` in your agent's environment, then add:
+
+```json
+{
+  "mcpServers": {
+    "ytdlp-studio": {
+      "url": "https://downloader.humza.website/api/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:YTDLP_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+### Creating, rotating, listing, and revoking agent tokens
+
+Run from the repository root (prints the token once, updates only the stored
+hash in `web/server/.env`, and leaves all other settings untouched):
+
+```powershell
+# Create or rotate a token with read + download scopes
+web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --agent claude
+
+# Create a read-only token
+web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --agent observer --scopes read
+
+# List configured agents and scopes (never prints tokens or hashes)
+web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --list
+
+# Revoke an agent token
+web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --agent observer --revoke
+```
+
+Restart the server (`scripts\stop-public.ps1` then `scripts\start-public.ps1`)
+after creating, rotating, or revoking a token. The script also generates
+`YTDLP_SIGNING_SECRET` on first run if missing so signed download links keep
+working across restarts.
+
+### Protocol behaviour
+
+- `POST /api/mcp`: JSON-RPC requests (`initialize`, `tools/list`, `tools/call`,
+  `ping`, etc.) returning `application/json`.
+- `POST /api/mcp` with notifications (e.g. `notifications/initialized`): returns
+  `202 Accepted`.
+- `GET /api/mcp` and `DELETE /api/mcp`: returns `405 Method Not Allowed` with
+  `Allow: POST` (never the SPA HTML).
+- Missing/invalid Bearer token (including HTTP Basic credentials): returns
+  `401 Unauthorized` with `WWW-Authenticate: Bearer`.
+
+### Available tools and scopes
+
+| Tool | Scope | Purpose |
+|------|-------|---------|
+| `get_video_info(url)` | `read` | Title, channel, duration, formats, and thumbnail without downloading |
+| `search(query, limit=5)` | `read` | YouTube search via yt-dlp `ytsearch` |
+| `list_jobs(limit=20)` | `read` | Recent download jobs (newest first) |
+| `get_job(job_id)` | `read` | Status, progress, logs, and produced `file_id`s |
+| `list_files(limit=50)` | `read` | Downloaded files with `file_id` |
+| `get_file_link(file_id, expires_in_seconds=3600)` | `read` | Short-lived signed HTTPS download URL (60s–3600s) under `downloader.humza.website` |
+| `download(url, kind, quality, format, start, end)` | `download` | Queue a video (`mp4`) or audio (`mp3`/`m4a`) job with optional trim; returns `job_id` |
+| `delete_file(file_id)` | `download` | Delete a file by `file_id` |
+
+No shell, terminal, or arbitrary yt-dlp flag execution is exposed over MCP.
+
+### Safety limits & audit log
+
+All limits are configurable in `web/server/.env`:
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `YTDLP_MCP_RATE_LIMIT_PER_MIN` | `60` | Per-agent HTTP requests per minute to `/api/mcp` |
+| `YTDLP_MCP_DOWNLOAD_RATE_LIMIT_PER_MIN` | `10` | Per-agent `download` calls per minute |
+| `YTDLP_MCP_MAX_FILESIZE_MB` | `500` | Max download size enforced via yt-dlp |
+| `YTDLP_MCP_MAX_DURATION_SEC` | `3600` | Max media (or trimmed clip) duration in seconds |
+| `YTDLP_MCP_MAX_QUEUED_JOBS` | `5` | Max concurrent queued/running jobs |
+| `YTDLP_MCP_MAX_DISK_MB` | `10240` | Disk usage cap for new MCP downloads |
+| `YTDLP_MCP_RETENTION_DAYS` | `7` | Auto-delete downloaded files older than N days |
+| `YTDLP_MCP_AUDIT_LOG` | `<downloads>/.logs/mcp-audit.jsonl` | Append-only JSONL audit log of agent downloads/deletes |
+| `YTDLP_SIGNING_SECRET` | *(auto-generated)* | HMAC key for signed download links |
+| `YTDLP_PUBLIC_BASE_URL` | `https://downloader.humza.website` | Origin used in signed download links |
+
+---
+
 ## Local development
 
 ```bash
@@ -219,6 +317,9 @@ Environment templates:
 | `YTDLP_CORS_ORIGINS` | Comma-separated allowed browser origins |
 | `YTDLP_ENGINE` | `auto` (default), `installed`, or `bundled` |
 | `YTDLP_AUTH` | `user:password` to require HTTP Basic auth (also `YTDLP_AUTH_USER` / `YTDLP_AUTH_PASS`) |
+| `YTDLP_MCP_KEYS_JSON` | JSON array of `{agent, hash, scopes}` for `/api/mcp` Bearer auth |
+| `YTDLP_SIGNING_SECRET` | HMAC secret for short-lived signed download URLs |
+| `YTDLP_PUBLIC_BASE_URL` | Public origin for signed download URLs (default `https://downloader.humza.website`) |
 | `YTDLP_ANALYTICS_DB` | Optional SQLite path for first-party analytics |
 | `PORT` | Port Render/Fly inject; defaults to `8000` |
 

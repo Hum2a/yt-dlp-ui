@@ -230,6 +230,18 @@ def build_ytdl_opts(
             }
         )
 
+    # --- optional section trim (requires FFmpeg) ---
+    sec_start = _as_float(user.get('section_start'))
+    sec_end = _as_float(user.get('section_end'))
+    if ffmpeg_available and (sec_start is not None or sec_end is not None):
+        from yt_dlp.utils import download_range_func
+
+        start_val = max(0.0, sec_start) if sec_start is not None else 0.0
+        end_val = sec_end if sec_end is not None else float('inf')
+        if end_val > start_val:
+            out['download_ranges'] = download_range_func(None, [(start_val, end_val)])
+            out['force_keyframes_at_cuts'] = True
+
     # --- network ---
     proxy = _as_str(user.get('proxy'), 512)
     if proxy and proxy.startswith(('http://', 'https://', 'socks5://', 'socks5h://')):

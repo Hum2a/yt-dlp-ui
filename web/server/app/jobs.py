@@ -46,6 +46,7 @@ class Job:
     error: str | None = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=_LOG_LINES))
     files: list[dict[str, Any]] = field(default_factory=list)
+    agent: str | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
 
     def log(self, message: str) -> None:
@@ -158,6 +159,8 @@ class Job:
             }
             if detail:
                 payload['logs'] = list(self.logs)
+            if self.agent:
+                payload['agent'] = self.agent
             return payload
 
 
@@ -296,23 +299,54 @@ def _run(job: Job) -> None:
             job.speed = None
             job.eta = None
         if job.status in ('completed', 'cancelled'):
-            # PP filenames can differ from the info dict; scan as a fallback.
+            # Drop intermediate files removed by post-processors (e.g. .webm -> .mp3)
+            # and scan as a fallback because PP filenames can differ from the info dict.
             if job.started_at:
                 for item in storage.files_since(job.started_at):
                     known = {entry['relpath'] for entry in job.files}
                     if item['relpath'] not in known:
                         with _LOCK:
                             job.files.append(item)
+            with _LOCK:
+                existing: list[dict[str, Any]] = []
+                for entry in job.files:
+                    try:
+                        candidate = storage.safe_join(str(entry.get('relpath') or ''))
+                        if candidate.is_file():
+                            existing.append(entry)
+                    except ValueError:
+                        continue
+                job.files = existing
 
 
-def start_job(urls: list[str], options: dict[str, Any]) -> Job:
-    job = Job(id=uuid.uuid4().hex[:10], urls=list(urls), options=dict(options))
+def start_job(
+    urls: list[str],
+    options: dict[str, Any],
+    *,
+    agent: str | None = None,
+    on_finished: Any = None,
+) -> Job:
+    job = Job(id=uuid.uuid4().hex[:10], urls=list(urls), options=dict(options), agent=agent)
     with _LOCK:
         _JOBS[job.id] = job
         _prune()
-    thread = threading.Thread(target=_run, args=(job,), name=f'ytdlp-{job.id}', daemon=True)
+
+    def _runner() -> None:
+        _run(job)
+        if on_finished is not None:
+            try:
+                on_finished(job)
+            except Exception:  # noqa: BLE001 - never crash worker thread on callback
+                logger.exception('on_finished callback failed for job %s', job.id)
+
+    thread = threading.Thread(target=_runner, args=(), name=f'ytdlp-{job.id}', daemon=True)
     thread.start()
     return job
+
+
+def active_job_count() -> int:
+    with _LOCK:
+        return sum(1 for job in _JOBS.values() if job.status in ('queued', 'running'))
 
 
 def list_jobs() -> list[dict[str, Any]]:
