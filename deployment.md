@@ -236,6 +236,9 @@ web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --agent claude
 # Create a read-only token
 web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --agent observer --scopes read
 
+# Opt in to the read-only yt-dlp query CLI tool ("cli" scope)
+web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --agent power-agent --scopes read,download,cli
+
 # List configured agents and scopes (never prints tokens or hashes)
 web\server\.venv\Scripts\python.exe scripts\manage-mcp-token.py --list
 
@@ -263,16 +266,27 @@ working across restarts.
 
 | Tool | Scope | Purpose |
 |------|-------|---------|
-| `get_video_info(url)` | `read` | Title, channel, duration, formats, and thumbnail without downloading |
+| `get_video_info(url)` | `read` | Rich metadata (title, channel, description, duration, views, likes, upload_date, formats, subtitles, automatic_captions, thumbnails) without downloading |
+| `get_subtitles(url, lang="en", auto=True, max_chars=20000)` | `read` | Fetch subtitles or auto-captions as plain text without downloading media |
 | `search(query, limit=5)` | `read` | YouTube search via yt-dlp `ytsearch` |
-| `list_jobs(limit=20)` | `read` | Recent download jobs (newest first) |
+| `list_jobs(limit=20)` | `read` | Recent download jobs (persisted across restarts in `.logs/jobs.json`) |
 | `get_job(job_id)` | `read` | Status, progress, logs, and produced `file_id`s |
 | `list_files(limit=50)` | `read` | Downloaded files with `file_id` |
 | `get_file_link(file_id, expires_in_seconds=3600)` | `read` | Short-lived signed HTTPS download URL (60s–3600s) under `downloader.humza.website` |
-| `download(url, kind, quality, format, start, end)` | `download` | Queue a video (`mp4`) or audio (`mp3`/`m4a`) job with optional trim; returns `job_id` |
+| `get_runtime()` | `read` | yt-dlp engine version, FFmpeg availability, Python, and platform |
+| `get_storage_status()` | `read` | Disk usage, cap, active jobs, retention policy, and safety limits |
+| `get_audit_log(limit=50)` | `read` | Recent MCP audit log entries (never secrets) |
+| `download(url, kind, quality, format, start, end, urls, allow_playlist, playlist_items, options)` | `download` | Queue single, batch (up to 16), or playlist jobs with full allowlisted options (`format_custom`, subtitles, SponsorBlock, thumbnails, metadata, proxy, retries, `extra_options`, all audio/video codecs) |
+| `cancel_job(job_id)` | `download` | Cancel a queued or running download job |
+| `delete_job(job_id)` | `download` | Remove a finished job from history |
 | `delete_file(file_id)` | `download` | Delete a file by `file_id` |
+| `ytdlp_query(args)` | `cli` | Sanitized read-only yt-dlp inspection flags (no shell, no file writes, forces `--simulate --skip-download --no-cache-dir`) |
 
-No shell, terminal, or arbitrary yt-dlp flag execution is exposed over MCP.
+**MCP Resources** (all require `read` scope): `ytdlp://runtime`, `ytdlp://storage`, `ytdlp://jobs`, `ytdlp://files`.
+
+**MCP Prompts**: `summarize_video`, `download_clip`, `extract_audio`.
+
+No shell execution or arbitrary file-write flags are exposed over MCP.
 
 ### Safety limits & audit log
 
@@ -285,6 +299,7 @@ All limits are configurable in `web/server/.env`:
 | `YTDLP_MCP_MAX_FILESIZE_MB` | `500` | Max download size enforced via yt-dlp |
 | `YTDLP_MCP_MAX_DURATION_SEC` | `3600` | Max media (or trimmed clip) duration in seconds |
 | `YTDLP_MCP_MAX_QUEUED_JOBS` | `5` | Max concurrent queued/running jobs |
+| `YTDLP_MCP_MAX_PLAYLIST_ITEMS` | `20` | Max playlist entries selectable in one MCP download |
 | `YTDLP_MCP_MAX_DISK_MB` | `10240` | Disk usage cap for new MCP downloads |
 | `YTDLP_MCP_RETENTION_DAYS` | `7` | Auto-delete downloaded files older than N days |
 | `YTDLP_MCP_AUDIT_LOG` | `<downloads>/.logs/mcp-audit.jsonl` | Append-only JSONL audit log of agent downloads/deletes |

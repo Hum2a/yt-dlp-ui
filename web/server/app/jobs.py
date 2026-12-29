@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 import traceback
@@ -175,6 +177,91 @@ def _redact(options: dict[str, Any]) -> dict[str, Any]:
 
 
 _JOBS: dict[str, Job] = {}
+_PERSIST_MAX_LOGS = 120
+
+
+def _jobs_store_path() -> Path:
+    logs = storage.download_dir() / '.logs'
+    logs.mkdir(parents=True, exist_ok=True)
+    return logs / 'jobs.json'
+
+
+def save_persisted() -> None:
+    """Atomically write job metadata to ``.logs/jobs.json`` (no secrets)."""
+    with _LOCK:
+        records: list[dict[str, Any]] = []
+        for job in sorted(_JOBS.values(), key=lambda j: j.created_at, reverse=True)[:_MAX_JOBS]:
+            snap = job.snapshot(detail=True)
+            snap['logs'] = list(snap.get('logs') or [])[-_PERSIST_MAX_LOGS:]
+            records.append(snap)
+        payload = json.dumps(records, ensure_ascii=False, separators=(',', ':'))
+        target = _jobs_store_path()
+        tmp = target.with_suffix('.json.tmp')
+        try:
+            tmp.write_text(payload, encoding='utf-8')
+            os.replace(tmp, target)
+        except OSError:
+            logger.warning('Could not persist job state to %s', target)
+
+
+def load_persisted() -> int:
+    """Load persisted jobs from ``.logs/jobs.json``. Marks interrupted jobs failed."""
+    target = _jobs_store_path()
+    if not target.is_file():
+        return 0
+    try:
+        raw = json.loads(target.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    if not isinstance(raw, list):
+        return 0
+
+    loaded = 0
+    changed = False
+    with _LOCK:
+        for item in raw[:_MAX_JOBS]:
+            if not isinstance(item, dict):
+                continue
+            job_id = str(item.get('id') or '').strip()
+            if not job_id or job_id in _JOBS:
+                continue
+            status = str(item.get('status') or 'failed')
+            stage = str(item.get('stage') or status)
+            error = item.get('error')
+            finished_at = item.get('finished_at')
+            if status in ('queued', 'running'):
+                status = 'failed'
+                stage = 'failed'
+                error = error or 'Interrupted by server restart'
+                finished_at = finished_at or time.time()
+                changed = True
+            job = Job(
+                id=job_id,
+                urls=[str(u) for u in (item.get('urls') or [])],
+                options=dict(item.get('options') or {}),
+                status=status,
+                stage=stage,
+                created_at=float(item.get('created_at') or time.time()),
+                started_at=float(item['started_at']) if item.get('started_at') is not None else None,
+                finished_at=float(finished_at) if finished_at is not None else None,
+                percent=float(item.get('percent') or 0.0),
+                downloaded_bytes=int(item.get('downloaded_bytes') or 0),
+                total_bytes=int(item['total_bytes']) if item.get('total_bytes') is not None else None,
+                title=item.get('title'),
+                current_title=item.get('current_title'),
+                current_filename=item.get('current_filename'),
+                playlist_index=item.get('playlist_index'),
+                playlist_count=item.get('playlist_count'),
+                error=str(error) if error is not None else None,
+                logs=deque((str(line) for line in (item.get('logs') or [])), maxlen=_LOG_LINES),
+                files=[dict(f) for f in (item.get('files') or []) if isinstance(f, dict)],
+                agent=item.get('agent'),
+            )
+            _JOBS[job.id] = job
+            loaded += 1
+    if changed:
+        save_persisted()
+    return loaded
 
 
 def _prune() -> None:
@@ -317,6 +404,7 @@ def _run(job: Job) -> None:
                     except ValueError:
                         continue
                 job.files = existing
+        save_persisted()
 
 
 def start_job(
@@ -330,6 +418,7 @@ def start_job(
     with _LOCK:
         _JOBS[job.id] = job
         _prune()
+    save_persisted()
 
     def _runner() -> None:
         _run(job)
@@ -375,6 +464,7 @@ def cancel_job(job_id: str) -> Job | None:
         else:
             job.stage = 'cancelling'
     job.log('Cancel requested')
+    save_persisted()
     return job
 
 
@@ -386,4 +476,5 @@ def delete_job(job_id: str) -> bool:
         if job.status in ('queued', 'running'):
             return False
         _JOBS.pop(job_id, None)
-        return True
+    save_persisted()
+    return True

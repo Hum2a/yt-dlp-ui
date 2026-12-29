@@ -28,7 +28,7 @@ import secrets
 import sys
 from pathlib import Path
 
-VALID_SCOPES = {'read', 'download'}
+VALID_SCOPES = {'read', 'download', 'cli'}
 DEFAULT_ENV_FILE = Path(__file__).resolve().parents[1] / 'web' / 'server' / '.env'
 
 
@@ -95,10 +95,10 @@ def _save_env_lines(env_file: Path, lines: list[str]) -> None:
 def _parse_scopes(raw: str) -> list[str]:
     scopes = [part.strip().lower() for part in raw.split(',') if part.strip()]
     if not scopes:
-        raise ValueError('At least one scope is required (read, download).')
+        raise ValueError('At least one scope is required (read, download, cli).')
     unknown = [s for s in scopes if s not in VALID_SCOPES]
     if unknown:
-        raise ValueError(f'Unknown scope(s): {", ".join(unknown)}. Valid: read, download.')
+        raise ValueError(f'Unknown scope(s): {", ".join(unknown)}. Valid: read, download, cli.')
     # Deterministic order, unique.
     return sorted(set(scopes))
 
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         '--scopes',
         default='read,download',
-        help='Comma-separated scopes (default: read,download). Valid: read, download.',
+        help='Comma-separated scopes (default: read,download). Valid: read, download, cli.',
     )
     parser.add_argument('--list', action='store_true', help='List agent names and scopes (no secrets).')
     parser.add_argument('--revoke', action='store_true', help='Revoke the specified agent token.')

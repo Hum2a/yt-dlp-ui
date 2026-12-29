@@ -210,6 +210,142 @@ def run_sanitized_line(line: str) -> dict:
     }
 
 
+_READONLY_BLOCKED_DESTS = frozenset(
+    {
+        'outtmpl',
+        'paths',
+        'writesubtitles',
+        'writeautomaticsub',
+        'writethumbnail',
+        'write_all_thumbnails',
+        'writeinfojson',
+        'writedescription',
+        'writeannotations',
+        'writecomments',
+        'writelink',
+        'writeurllink',
+        'writewebloclink',
+        'writedesktoplink',
+        'download_archive',
+        'force_write_download_archive',
+        'cachedir',
+        'rm_cachedir',
+        'keepvideo',
+        'extractaudio',
+        'recodevideo',
+        'remuxvideo',
+        'embedsubtitles',
+        'embedthumbnail',
+        'embedmetadata',
+        'embedchapters',
+        'sponsorblock_remove',
+        'sponsorblock_mark',
+        'postprocessors',
+        'postprocessor_args',
+        'fixup',
+        'print_to_file',
+        'dump_single_json_to_file',
+    },
+)
+
+
+def _assert_readonly_opts(user_opts, default_opts) -> None:
+    for dest in _READONLY_BLOCKED_DESTS:
+        if not hasattr(user_opts, dest):
+            continue
+        if getattr(user_opts, dest) != getattr(default_opts, dest):
+            raise HTTPException(
+                status_code=400,
+                detail=f'Option "{dest}" is disabled in read-only MCP query mode.',
+            )
+
+
+def run_readonly_query(
+    line: str,
+    *,
+    timeout_sec: int = 45,
+    max_output_chars: int = 100_000,
+) -> dict:
+    """Run sanitized, read-only yt-dlp inspection arguments (no shell, no file writes)."""
+    raw = line.strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail='Empty command.')
+
+    try:
+        parts = shlex.split(raw, posix=True)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f'Could not parse command: {e}') from e
+
+    if len(parts) > _MAX_ARGV:
+        raise HTTPException(status_code=400, detail='Too many arguments.')
+
+    _reject_bad_tokens(parts)
+    argv = parts if (parts and parts[0] not in ('yt-dlp', 'python')) else _strip_prefix(parts)
+    _reject_bad_tokens(argv)
+
+    parser, default_opts = _parser_and_defaults()
+    parsed_out = io.StringIO()
+    parsed_err = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(parsed_out), contextlib.redirect_stderr(parsed_err):
+            user_opts, urls = parser.parse_args(argv)
+    except optparse.OptParseError as e:
+        raise HTTPException(status_code=400, detail=str(e).strip()) from e
+    except SystemExit as e:
+        out, err = parsed_out.getvalue(), parsed_err.getvalue()
+        truncated = False
+        if len(out) + len(err) > max_output_chars:
+            truncated = True
+            half = max_output_chars // 2
+            out = out[:half] + '\n… [stdout truncated] …\n'
+            err = err[:half] + '\n… [stderr truncated] …\n'
+        return {
+            'returncode': int(e.code or 0) if str(e.code or 0).lstrip('-').isdigit() else 0,
+            'stdout': out,
+            'stderr': err,
+            'truncated': truncated,
+            'argv_display': ['yt-dlp', *argv],
+        }
+
+    _assert_safe_opts(user_opts, default_opts)
+    _assert_readonly_opts(user_opts, default_opts)
+    _validate_urls(urls)
+
+    # Enforce simulation/no-cache so queries never download media or write files.
+    safe_prefix = ['--simulate', '--skip-download', '--no-cache-dir', '--no-progress']
+    cmd = [sys.executable, '-m', 'yt_dlp', *safe_prefix, *argv]
+    env = _merge_env()
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            cwd=str(_REPO_ROOT),
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504, detail=f'yt-dlp exceeded {timeout_sec}s timeout.') from None
+
+    out = proc.stdout or ''
+    err = proc.stderr or ''
+    truncated = False
+    if len(out) + len(err) > max_output_chars:
+        truncated = True
+        half = max_output_chars // 2
+        out = out[:half] + '\n… [stdout truncated] …\n'
+        err = err[:half] + '\n… [stderr truncated] …\n'
+
+    return {
+        'returncode': proc.returncode,
+        'stdout': out,
+        'stderr': err,
+        'truncated': truncated,
+        'argv_display': ['yt-dlp', *safe_prefix, *argv],
+    }
+
+
 @router.post('/terminal/run')
 def terminal_run(body: TerminalRunBody) -> dict:
     return run_sanitized_line(body.line)

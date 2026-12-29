@@ -29,13 +29,20 @@ MCP_HEADERS = {
 
 EXPECTED_TOOLS = {
     'get_video_info',
+    'get_subtitles',
     'download',
     'get_job',
     'list_jobs',
+    'cancel_job',
+    'delete_job',
     'list_files',
     'get_file_link',
     'delete_file',
     'search',
+    'get_runtime',
+    'get_storage_status',
+    'get_audit_log',
+    'ytdlp_query',
 }
 
 
@@ -82,6 +89,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     rw_token = 'ytdlp_test_rw_token_1234567890'
     ro_token = 'ytdlp_test_ro_token_1234567890'
+    cli_token = 'ytdlp_test_cli_token_1234567890'
 
     monkeypatch.setenv('YTDLP_DOWNLOAD_DIR', str(dl_dir))
     monkeypatch.setenv('YTDLP_MCP_AUDIT_LOG', str(audit_file))
@@ -93,6 +101,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             [
                 ('agent-rw', rw_token, ['read', 'download']),
                 ('agent-ro', ro_token, ['read']),
+                ('agent-cli', cli_token, ['read', 'download', 'cli']),
             ]
         ),
     )
@@ -101,6 +110,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv('YTDLP_MCP_MAX_FILESIZE_MB', '500')
     monkeypatch.setenv('YTDLP_MCP_MAX_DURATION_SEC', '3600')
     monkeypatch.setenv('YTDLP_MCP_MAX_QUEUED_JOBS', '5')
+    monkeypatch.setenv('YTDLP_MCP_MAX_PLAYLIST_ITEMS', '20')
     monkeypatch.setenv('YTDLP_MCP_MAX_DISK_MB', '10240')
     monkeypatch.setenv('YTDLP_MCP_RETENTION_DAYS', '7')
 
@@ -114,6 +124,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         'audit_file': audit_file,
         'rw_token': rw_token,
         'ro_token': ro_token,
+        'cli_token': cli_token,
         'basic_header': 'Basic ' + base64.b64encode(b'studio:basic-test-pass').decode('ascii'),
     }
 
@@ -460,8 +471,8 @@ def test_manage_mcp_token_script(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert 'YTDLP_AUTH=studio:keep-me-secret' in env_text1
     assert 'YTDLP_SIGNING_SECRET=' in env_text1
 
-    # Rotate token for alpha.
-    assert mod.main(['--agent', 'alpha', '--scopes', 'read,download', '--env-file', str(env_file)]) == 0
+    # Rotate token for alpha with cli scope too.
+    assert mod.main(['--agent', 'alpha', '--scopes', 'read,download,cli', '--env-file', str(env_file)]) == 0
     out2 = capsys.readouterr().out
     tok2 = [line.split(': ', 1)[1].strip() for line in out2.splitlines() if 'Token (' in line][0]
     assert tok2 != tok1
@@ -471,6 +482,7 @@ def test_manage_mcp_token_script(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert mod.main(['--list', '--env-file', str(env_file)]) == 0
     list_out = capsys.readouterr().out
     assert 'alpha' in list_out
+    assert 'cli' in list_out
     assert 'sha256:' not in list_out
     assert tok2 not in list_out
 
@@ -479,3 +491,204 @@ def test_manage_mcp_token_script(tmp_path: Path, capsys: pytest.CaptureFixture[s
     capsys.readouterr()
     assert mod.main(['--list', '--env-file', str(env_file)]) == 0
     assert 'No MCP agents configured' in capsys.readouterr().out
+
+
+def test_full_parity_tools_options_resources_prompts(env, monkeypatch: pytest.MonkeyPatch):
+    captured: list[dict[str, Any]] = []
+
+    def fake_start_job(urls, options, *, agent=None, on_finished=None):
+        job = jobs.Job(id='job_parity1', urls=list(urls), options=dict(options), agent=agent)
+        jobs._JOBS[job.id] = job
+        jobs.save_persisted()
+        captured.append({'urls': urls, 'options': options, 'agent': agent})
+        return job
+
+    def fake_preview(url: str):
+        if 'playlist' in url:
+            return {
+                'ok': True,
+                'kind': 'playlist',
+                'id': 'PL1',
+                'url': url,
+                'title': 'Test Playlist',
+                'uploader': 'Ch',
+                'item_count': 25,
+                'entries': [],
+            }
+        return {
+            'ok': True,
+            'kind': 'video',
+            'id': 'v1',
+            'url': url,
+            'webpage_url': url,
+            'title': 'Rich Video',
+            'uploader': 'Rich Channel',
+            'channel_url': 'https://example.com/ch',
+            'description': 'Hello world description',
+            'duration': 90,
+            'view_count': 1234,
+            'like_count': 56,
+            'upload_date': '20261201',
+            'thumbnail': 'https://example.com/t.jpg',
+            'thumbnails': [],
+            'live_status': 'not_live',
+            'format_count': 1,
+            'formats': [{'format_id': '18', 'ext': 'mp4', 'height': 360}],
+            'subtitles': ['en'],
+            'automatic_captions': ['en', 'es'],
+        }
+
+    monkeypatch.setattr(preview, 'extract_preview', fake_preview)
+    monkeypatch.setattr(jobs, 'start_job', fake_start_job)
+    monkeypatch.setattr(mcp_server, 'ffmpeg_info', lambda: {'available': True, 'path': 'ffmpeg', 'version': 'mock'})
+    monkeypatch.setattr(
+        mcp_server,
+        '_fetch_subtitles',
+        lambda url, lang='en', auto=True: {
+            'ok': True,
+            'title': 'Rich Video',
+            'id': 'v1',
+            'lang': lang,
+            'filename': 'v1.en.vtt',
+            'text': 'Hello world transcript line',
+            'available_subtitles': ['en'],
+            'available_automatic_captions': ['en'],
+        },
+    )
+
+    with TestClient(main_module.app) as client:
+        # Rich get_video_info fields.
+        info = _tool_json(_call_tool(client, env['ro_token'], 'get_video_info', {'url': 'https://example.com/v1'}))
+        assert info['description'] == 'Hello world description'
+        assert info['subtitles'] == ['en']
+        assert info['view_count'] == 1234
+
+        # get_subtitles returns cleaned text.
+        subs = _tool_json(_call_tool(client, env['ro_token'], 'get_subtitles', {'url': 'https://example.com/v1', 'lang': 'en'}))
+        assert subs['text'] == 'Hello world transcript line'
+        assert subs['truncated'] is False
+
+        # get_runtime, get_storage_status, get_audit_log.
+        rt = _tool_json(_call_tool(client, env['ro_token'], 'get_runtime', {}))
+        assert rt['ok'] is True
+        assert 'engine' in rt
+
+        st = _tool_json(_call_tool(client, env['ro_token'], 'get_storage_status', {}))
+        assert st['ok'] is True
+        assert st['limits']['max_playlist_items'] == 20
+
+        # Playlist rejected without allow_playlist.
+        pl_no = _call_tool(client, env['rw_token'], 'download', {'url': 'https://example.com/playlist?list=PL1'})
+        assert pl_no.get('isError') is True
+
+        # Playlist exceeding max_playlist_items rejected.
+        pl_big = _call_tool(client, env['rw_token'], 'download', {'url': 'https://example.com/playlist?list=PL1', 'allow_playlist': True})
+        assert pl_big.get('isError') is True
+
+        # Batch + full allowlisted options + playlist_items cap respected; max_filesize cannot be raised.
+        dl = _tool_json(
+            _call_tool(
+                client,
+                env['rw_token'],
+                'download',
+                {
+                    'urls': ['https://example.com/playlist?list=PL1', 'https://example.com/v1'],
+                    'kind': 'audio',
+                    'format': 'flac',
+                    'allow_playlist': True,
+                    'playlist_items': '1-3',
+                    'options': {
+                        'writesubtitles': True,
+                        'subtitleslangs': 'en.*',
+                        'sponsorblock_remove': 'sponsor',
+                        'embedthumbnail': True,
+                        'extra_options': {'embedmetadata': True, 'max_filesize': 999999999999},
+                    },
+                },
+            )
+        )
+        assert dl['job_id'] == 'job_parity1'
+        opts = captured[0]['options']
+        assert opts['audio_codec'] == 'flac'
+        assert opts['writesubtitles'] is True
+        assert opts['sponsorblock_remove'] == 'sponsor'
+        assert opts['extra_options']['embedmetadata'] is True
+        assert opts['extra_options']['max_filesize'] == 500 * 1024 * 1024
+
+        # Unsupported option key rejected.
+        bad_opt = _call_tool(client, env['rw_token'], 'download', {'url': 'https://example.com/v1', 'options': {'exec_cmd': 'whoami'}})
+        assert bad_opt.get('isError') is True
+
+        # cancel_job and delete_job (scope: download).
+        assert _call_tool(client, env['ro_token'], 'cancel_job', {'job_id': 'job_parity1'}).get('isError') is True
+        cancelled = _tool_json(_call_tool(client, env['rw_token'], 'cancel_job', {'job_id': 'job_parity1'}))
+        assert cancelled['job']['status'] == 'cancelled'
+        deleted = _tool_json(_call_tool(client, env['rw_token'], 'delete_job', {'job_id': 'job_parity1'}))
+        assert deleted['deleted_job_id'] == 'job_parity1'
+
+        # Audit log records events.
+        aud = _tool_json(_call_tool(client, env['ro_token'], 'get_audit_log', {'limit': 20}))
+        events = {e['event'] for e in aud['entries']}
+        assert {'download_queued', 'job_cancelled', 'job_deleted'}.issubset(events)
+
+        # ytdlp_query requires "cli" scope and blocks write/exec flags.
+        assert _call_tool(client, env['rw_token'], 'ytdlp_query', {'args': '--version'}).get('isError') is True
+        ver = _tool_json(_call_tool(client, env['cli_token'], 'ytdlp_query', {'args': '--version'}))
+        assert ver['returncode'] == 0
+        assert ver['stdout'].strip()
+        assert _call_tool(client, env['cli_token'], 'ytdlp_query', {'args': '--exec echo https://example.com/v1'}).get('isError') is True
+        assert _call_tool(client, env['cli_token'], 'ytdlp_query', {'args': '-o /tmp/x https://example.com/v1'}).get('isError') is True
+
+        # Resources list & read.
+        r_res_list = _rpc(client, env['ro_token'], 'resources/list', {}, req_id=3)
+        assert r_res_list.status_code == 200
+        uris = {r['uri'] for r in r_res_list.json()['result']['resources']}
+        assert {'ytdlp://runtime', 'ytdlp://storage', 'ytdlp://jobs', 'ytdlp://files'}.issubset(uris)
+
+        r_res_read = _rpc(client, env['ro_token'], 'resources/read', {'uri': 'ytdlp://storage'}, req_id=4)
+        assert r_res_read.status_code == 200
+        storage_doc = json.loads(r_res_read.json()['result']['contents'][0]['text'])
+        assert storage_doc['ok'] is True
+
+        # Prompts list & get.
+        r_pr_list = _rpc(client, env['ro_token'], 'prompts/list', {}, req_id=5)
+        assert r_pr_list.status_code == 200
+        pnames = {p['name'] for p in r_pr_list.json()['result']['prompts']}
+        assert {'summarize_video', 'download_clip', 'extract_audio'}.issubset(pnames)
+
+        r_pr_get = _rpc(client, env['ro_token'], 'prompts/get', {'name': 'summarize_video', 'arguments': {'url': 'https://example.com/v1'}}, req_id=6)
+        assert r_pr_get.status_code == 200
+        assert 'get_subtitles' in r_pr_get.json()['result']['messages'][0]['content']['text']
+
+
+def test_job_persistence_marks_interrupted_failed(env):
+    running_job = jobs.Job(id='persist01', urls=['https://example.com/v1'], options={}, status='running', agent='agent-rw')
+    jobs._JOBS[running_job.id] = running_job
+    jobs.save_persisted()
+
+    # Simulate restart.
+    jobs._JOBS.clear()
+    loaded = jobs.load_persisted()
+    assert loaded == 1
+    reloaded = jobs.get_job('persist01')
+    assert reloaded is not None
+    assert reloaded.status == 'failed'
+    assert 'restart' in (reloaded.error or '').lower()
+
+
+def test_clean_subtitle_text():
+    sample_vtt = """WEBVTT
+Kind: captions
+Language: en
+
+1
+00:00:00.000 --> 00:00:02.000
+<c>Hello</c> &amp; world
+
+2
+00:00:02.000 --> 00:00:04.000
+Hello & world
+Second line
+"""
+    cleaned = mcp_server._clean_subtitle_text(sample_vtt)
+    assert cleaned == 'Hello & world\nSecond line'

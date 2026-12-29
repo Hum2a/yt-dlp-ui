@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-VALID_SCOPES = frozenset({'read', 'download'})
+VALID_SCOPES = frozenset({'read', 'download', 'cli'})
 
 
 @dataclass(frozen=True)
