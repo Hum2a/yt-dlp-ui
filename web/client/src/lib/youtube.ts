@@ -1,7 +1,14 @@
+/**
+ * The host must be YouTube itself. Without this guard the id patterns below
+ * also match lookalikes (``notyoutube.com``) and any URL that merely carries a
+ * YouTube link in a query parameter.
+ */
+const YOUTUBE_HOST = /^(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)(?::\d+)?\//i;
+
 /** Extract YouTube video ID from common URL shapes (first match). */
 export function extractYoutubeVideoId(url: string): string | null {
   const u = url.trim();
-  if (!u) {
+  if (!u || !YOUTUBE_HOST.test(u)) {
     return null;
   }
   const patterns = [
