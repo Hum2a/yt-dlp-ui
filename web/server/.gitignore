@@ -1,5 +1,6 @@
 data/*.db
 data/downloads/
+data/.mcp-tokens.json
 .venv/
 .env
 .env.*

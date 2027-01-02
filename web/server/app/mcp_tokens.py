@@ -24,7 +24,25 @@ router = APIRouter()
 
 _SERVER_DIR = Path(__file__).resolve().parents[1]
 _ENV_FILE = _SERVER_DIR / '.env'
+_LOCAL_TOKENS_FILE = _SERVER_DIR / 'data' / '.mcp-tokens.json'
 _AGENT_RE = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._\-]{0,63}$')
+
+
+def _load_local_tokens(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    try:
+        parsed = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(k): str(v) for k, v in parsed.items() if isinstance(k, str) and isinstance(v, str) and v}
+
+
+def _save_local_tokens(path: Path, data: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
 def _parse_env_value(raw: str) -> str:
@@ -128,17 +146,48 @@ class CreateTokenBody(BaseModel):
 @router.get('/mcp/tokens')
 def list_mcp_tokens() -> dict[str, Any]:
     _, entries = _load_entries(_ENV_FILE)
-    tokens = [
-        {
-            'agent': str(entry.get('agent') or ''),
-            'scopes': sorted(
-                {str(s).strip().lower() for s in (entry.get('scopes') or []) if str(s).strip()}
-            ),
-        }
-        for entry in entries
-        if entry.get('agent')
-    ]
+    local_tokens = _load_local_tokens(_LOCAL_TOKENS_FILE)
+    tokens = []
+    for entry in entries:
+        agent = str(entry.get('agent') or '')
+        if not agent:
+            continue
+        expected_hash = str(entry.get('hash') or '').strip().lower()
+        saved = local_tokens.get(agent)
+        has_saved = bool(saved and hash_token(saved).lower() == expected_hash)
+        tokens.append(
+            {
+                'agent': agent,
+                'scopes': sorted(
+                    {str(s).strip().lower() for s in (entry.get('scopes') or []) if str(s).strip()}
+                ),
+                'has_saved_token': has_saved,
+            }
+        )
     return {'ok': True, 'endpoint': '/api/mcp', 'tokens': tokens}
+
+
+@router.get('/mcp/tokens/{agent}/secret')
+def get_mcp_token_secret(agent: str) -> dict[str, Any]:
+    name = _normalise_agent(agent)
+    _, entries = _load_entries(_ENV_FILE)
+    entry = next((item for item in entries if item.get('agent') == name), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f'Agent "{name}" was not found.')
+    local_tokens = _load_local_tokens(_LOCAL_TOKENS_FILE)
+    saved = local_tokens.get(name)
+    expected_hash = str(entry.get('hash') or '').strip().lower()
+    if not saved or hash_token(saved).lower() != expected_hash:
+        raise HTTPException(
+            status_code=404,
+            detail=f'Only a SHA-256 hash is stored for "{name}". Rotate the token to generate a copyable one.',
+        )
+    return {
+        'ok': True,
+        'agent': name,
+        'token': saved,
+        'endpoint': '/api/mcp',
+    }
 
 
 @router.post('/mcp/tokens')
@@ -159,6 +208,9 @@ def create_or_rotate_mcp_token(body: CreateTokenBody) -> dict[str, Any]:
     updated.append({'agent': agent, 'hash': digest, 'scopes': scopes})
 
     _persist_entries(_ENV_FILE, lines, updated)
+    local_tokens = _load_local_tokens(_LOCAL_TOKENS_FILE)
+    local_tokens[agent] = token
+    _save_local_tokens(_LOCAL_TOKENS_FILE, local_tokens)
     return {
         'ok': True,
         'action': action,
@@ -178,4 +230,8 @@ def revoke_mcp_token(agent: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f'Agent "{name}" was not found.')
 
     _persist_entries(_ENV_FILE, lines, remaining)
+    local_tokens = _load_local_tokens(_LOCAL_TOKENS_FILE)
+    if name in local_tokens:
+        del local_tokens[name]
+        _save_local_tokens(_LOCAL_TOKENS_FILE, local_tokens)
     return {'ok': True, 'agent': name}

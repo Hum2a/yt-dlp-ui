@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import {
   createMcpToken,
+  fetchMcpTokenSecret,
   fetchMcpTokens,
   revokeMcpToken,
   type McpTokenCreateResponse,
@@ -65,6 +66,33 @@ export function McpTokensPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function onCopyExisting(entry: McpTokenEntry, mode: 'token' | 'json') {
+    setError(null);
+    try {
+      const result = await fetchMcpTokenSecret(entry.agent);
+      const text =
+        mode === 'token'
+          ? result.token
+          : JSON.stringify(
+              {
+                mcpServers: {
+                  'yt-dlp-studio': {
+                    url: `${window.location.origin}${result.endpoint || endpoint}`,
+                    headers: {
+                      Authorization: `Bearer ${result.token}`,
+                    },
+                  },
+                },
+              },
+              null,
+              2,
+            );
+      await onCopy(`${mode}-${entry.agent}`, text);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not copy token');
+    }
+  }
 
   async function onCopy(key: string, text: string) {
     const ok = await copyText(text);
@@ -199,7 +227,8 @@ export function McpTokensPage() {
                   Token {issued.action} for <span className="font-mono text-white">{issued.agent}</span>
                 </p>
                 <p className="mt-1 text-xs text-emerald-200/80">
-                  Copy this now — it is shown only once. Only its SHA-256 hash is saved in{' '}
+                  Saved locally in gitignored <code className="font-mono">web/server/data/.mcp-tokens.json</code> so
+                  you can copy it again anytime from the list below. Only its SHA-256 hash is stored in{' '}
                   <code className="font-mono">web/server/.env</code>.
                 </p>
               </div>
@@ -284,9 +313,62 @@ export function McpTokensPage() {
                             {scope}
                           </Badge>
                         ))}
+                        {!entry.has_saved_token ? (
+                          <Badge
+                            variant="outline"
+                            className="border-white/10 bg-white/[0.03] px-1.5 py-0 text-[10px] font-normal text-zinc-500"
+                            title="Only a one-way SHA-256 hash exists in .env. Rotate once to enable copying."
+                          >
+                            hash only — rotate to copy
+                          </Badge>
+                        ) : null}
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {entry.has_saved_token ? (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className={cn(
+                              'h-8 gap-1.5 border-white/10 text-xs',
+                              copiedKey === `token-${entry.agent}`
+                                ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                                : 'text-zinc-300',
+                            )}
+                            disabled={busy}
+                            onClick={() => void onCopyExisting(entry, 'token')}
+                          >
+                            {copiedKey === `token-${entry.agent}` ? (
+                              <Check className="size-3.5" />
+                            ) : (
+                              <Copy className="size-3.5" />
+                            )}
+                            {copiedKey === `token-${entry.agent}` ? 'Copied' : 'Copy token'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className={cn(
+                              'h-8 gap-1.5 border-white/10 text-xs',
+                              copiedKey === `json-${entry.agent}`
+                                ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                                : 'text-zinc-400',
+                            )}
+                            disabled={busy}
+                            onClick={() => void onCopyExisting(entry, 'json')}
+                          >
+                            {copiedKey === `json-${entry.agent}` ? (
+                              <Check className="size-3.5" />
+                            ) : (
+                              <Copy className="size-3.5" />
+                            )}
+                            {copiedKey === `json-${entry.agent}` ? 'Copied JSON' : 'JSON'}
+                          </Button>
+                        </>
+                      ) : null}
                       <Button
                         type="button"
                         variant="outline"

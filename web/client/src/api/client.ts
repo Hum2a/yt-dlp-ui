@@ -329,6 +329,7 @@ export async function postTerminalRun(line: string): Promise<TerminalRunResponse
 export type McpTokenEntry = {
   agent: string;
   scopes: string[];
+  has_saved_token?: boolean;
 };
 
 export type McpTokenListResponse = {
@@ -348,6 +349,12 @@ export type McpTokenCreateResponse = {
 
 export async function fetchMcpTokens(): Promise<McpTokenListResponse> {
   return request<McpTokenListResponse>('/mcp/tokens');
+}
+
+export async function fetchMcpTokenSecret(
+  agent: string,
+): Promise<{ ok: boolean; agent: string; token: string; endpoint: string }> {
+  return request(`/mcp/tokens/${encodeURIComponent(agent)}/secret`);
 }
 
 export async function createMcpToken(body: {
