@@ -8,7 +8,10 @@ import {
   FolderOpen,
   Info,
   Link2,
+  ListChecks,
+  ListVideo,
   Loader2,
+  Play,
   RotateCcw,
   ShieldCheck,
   TerminalSquare,
@@ -18,7 +21,13 @@ import {
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
-import { postDownload, postPreview, type DownloadStartResponse, type PreviewItem } from '@/api/client';
+import {
+  postDownload,
+  postPreview,
+  type DownloadStartResponse,
+  type PlaylistPreview,
+  type PreviewItem,
+} from '@/api/client';
 import { BorderBeam } from '@/components/bits/border-beam';
 import { DownloadIcon, SparkleIcon } from '@/components/bits/animated-icons';
 import { GooeyTabs } from '@/components/bits/gooey-tabs';
@@ -34,10 +43,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { useJobs } from '@/hooks/useJobs';
 import { useRuntime } from '@/hooks/useRuntime';
 import { downloadOptionsToApiPayload } from '@/lib/downloadOptions';
+import { findPlaylistLinks, formatPlaylistItems } from '@/lib/playlist';
 import { useOptions } from '@/state/options';
 import { cn } from '@/lib/utils';
 
 type Mode = 'video' | 'audio' | 'custom';
+type PlaylistMode = 'single' | 'select' | 'all';
 
 const MODE_ITEMS = [
   { value: 'video' as const, label: 'Video' },
@@ -186,9 +197,57 @@ export function HomePage() {
   const [downloadLoading, setDownloadLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState<DownloadStartResponse | null>(null);
+  const [playlistMode, setPlaylistMode] = useState<PlaylistMode | null>(null);
+  const [selectedByUrl, setSelectedByUrl] = useState<Record<string, number[]>>({});
 
   const list = useMemo(() => parseUrls(urls), [urls]);
-  const stale = preview !== null && previewedFor !== list.join('\n');
+  const listKey = list.join('\n');
+  const stale = preview !== null && previewedFor !== listKey;
+
+  const detectedPlaylists = useMemo(() => findPlaylistLinks(list), [list]);
+  const highlightedVideoIdByUrl = useMemo(() => {
+    const map: Record<string, string | null> = {};
+    for (const info of detectedPlaylists) {
+      map[info.url] = info.videoId;
+    }
+    return map;
+  }, [detectedPlaylists]);
+  const freshPreview = stale ? null : preview;
+  const previewPlaylists = useMemo(
+    () =>
+      (freshPreview ?? []).filter(
+        (item): item is PlaylistPreview => item.ok && item.kind === 'playlist',
+      ),
+    [freshPreview],
+  );
+  const primaryPlaylistInfo = detectedPlaylists[0] ?? null;
+  const hasPlaylist = detectedPlaylists.length > 0 || previewPlaylists.length > 0;
+  const canDownloadSingle = Boolean(primaryPlaylistInfo?.hasVideoId);
+
+  const effectivePlaylistMode: PlaylistMode = useMemo(() => {
+    if (!hasPlaylist) return 'all';
+    if (playlistMode === 'single' && !canDownloadSingle) return 'all';
+    if (playlistMode) return playlistMode;
+    return canDownloadSingle ? 'single' : 'all';
+  }, [hasPlaylist, playlistMode, canDownloadSingle]);
+
+  const activePreviewPlaylist = previewPlaylists[0] ?? null;
+  const activeSelectedIndices = activePreviewPlaylist
+    ? selectedByUrl[activePreviewPlaylist.url] ?? []
+    : [];
+  const activePlaylistRange = formatPlaylistItems(activeSelectedIndices);
+
+  const downloadLabel = useMemo(() => {
+    if (downloadLoading) return 'Starting…';
+    if (!hasPlaylist) return 'Download';
+    if (effectivePlaylistMode === 'single') return 'Download video';
+    if (effectivePlaylistMode === 'select') {
+      return activeSelectedIndices.length
+        ? `Download ${activeSelectedIndices.length} selected`
+        : 'Download selected';
+    }
+    return 'Download playlist';
+  }, [downloadLoading, hasPlaylist, effectivePlaylistMode, activeSelectedIndices.length]);
 
   const mode: Mode =
     options.formatPreset === 'audio' ? 'audio' : options.formatPreset === 'custom' ? 'custom' : 'video';
@@ -200,30 +259,74 @@ export function HomePage() {
     });
   }
 
+  function handleUrlsChange(next: string) {
+    const nextKey = parseUrls(next).join('\n');
+    if (nextKey !== listKey) {
+      setPlaylistMode(null);
+      setSelectedByUrl({});
+      setError(null);
+    }
+    setUrls(next);
+  }
+
+  function handlePlaylistSelectionChange(url: string, indices: number[]) {
+    setSelectedByUrl((prev) => ({ ...prev, [url]: indices }));
+    setPlaylistMode('select');
+    setError(null);
+  }
+
   async function onPaste() {
     try {
       const text = await navigator.clipboard.readText();
-      if (text.trim()) setUrls((prev) => (prev.trim() ? `${prev.trim()}\n${text.trim()}` : text.trim()));
+      if (text.trim()) {
+        const next = urls.trim() ? `${urls.trim()}\n${text.trim()}` : text.trim();
+        handleUrlsChange(next);
+      }
     } catch {
       setError('Clipboard access was blocked. Paste with Ctrl+V instead.');
     }
   }
 
-  async function onPreview() {
+  async function onPreview(): Promise<PreviewItem[] | null> {
     setError(null);
     if (!list.length) {
       setError('Add at least one http(s) URL.');
-      return;
+      return null;
     }
     setPreviewLoading(true);
     try {
       const items = await postPreview({ urls: list.slice(0, 8) });
       setPreview(items);
-      setPreviewedFor(list.join('\n'));
+      setPreviewedFor(listKey);
+
+      setSelectedByUrl((prev) => {
+        const next = { ...prev };
+        for (const item of items) {
+          if (item.ok && item.kind === 'playlist' && !next[item.url]) {
+            const pastedId = highlightedVideoIdByUrl[item.url];
+            const pastedEntry = pastedId
+              ? item.entries.find((entry) => entry.id === pastedId)
+              : null;
+            next[item.url] = pastedEntry ? [pastedEntry.index] : [];
+          }
+        }
+        return next;
+      });
+
+      return items;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Preview failed');
+      return null;
     } finally {
       setPreviewLoading(false);
+    }
+  }
+
+  async function handleSelectVideosMode() {
+    setError(null);
+    setPlaylistMode('select');
+    if ((!preview || stale) && list.length && !previewLoading) {
+      await onPreview();
     }
   }
 
@@ -234,9 +337,31 @@ export function HomePage() {
       setError('Add at least one http(s) URL.');
       return;
     }
+
+    const payload = downloadOptionsToApiPayload(options);
+    if (hasPlaylist) {
+      if (effectivePlaylistMode === 'single') {
+        payload.noplaylist = true;
+        delete payload.playlist_items;
+      } else if (effectivePlaylistMode === 'all') {
+        payload.noplaylist = false;
+        delete payload.playlist_items;
+      } else {
+        if (!activePreviewPlaylist) {
+          setError('Loading playlist items — wait for preview to finish, then select the videos you want.');
+          return;
+        }
+        if (!activePlaylistRange) {
+          setError('Select at least one video from the playlist below to download.');
+          return;
+        }
+        payload.noplaylist = false;
+        payload.playlist_items = activePlaylistRange;
+      }
+    }
+
     setDownloadLoading(true);
     try {
-      const payload = downloadOptionsToApiPayload(options);
       const result = await postDownload({ urls: list, options: payload });
       setStarted(result);
       navigate('/jobs');
@@ -283,7 +408,13 @@ export function HomePage() {
               <div className="rounded-2xl border border-white/[0.07] bg-black/20 transition-colors focus-within:border-violet-400/40">
                 <Textarea
                   value={urls}
-                  onChange={(event) => setUrls(event.target.value)}
+                  onChange={(event) => handleUrlsChange(event.target.value)}
+                  onKeyDown={(event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && list.length && !downloadLoading && !previewLoading) {
+                      event.preventDefault();
+                      void onDownload();
+                    }
+                  }}
                   placeholder={
                     mode === 'audio'
                       ? 'Paste a video or playlist URL — audio will be saved without re-encoding…'
@@ -308,6 +439,8 @@ export function HomePage() {
                           setUrls('');
                           setPreview(null);
                           setStarted(null);
+                          setPlaylistMode(null);
+                          setSelectedByUrl({});
                         }}
                       >
                         <X className="size-3.5" />
@@ -316,6 +449,9 @@ export function HomePage() {
                     ) : null}
                   </div>
                   <div className="flex items-center gap-1.5">
+                    <span className="hidden items-center rounded border border-white/[0.07] bg-white/[0.02] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 sm:inline-flex">
+                      Ctrl+Enter
+                    </span>
                     <Button
                       type="button"
                       variant="ghost"
@@ -342,11 +478,107 @@ export function HomePage() {
                       ) : (
                         <DownloadIcon className="size-4" />
                       )}
-                      {downloadLoading ? 'Starting…' : 'Download'}
+                      {downloadLabel}
                     </ShimmerButton>
                   </div>
                 </div>
               </div>
+
+              {hasPlaylist ? (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="mt-3 rounded-2xl border border-violet-400/25 bg-violet-500/[0.06] p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-violet-100">
+                      <ListVideo className="size-4 text-violet-300" />
+                      <span>Playlist detected</span>
+                      <Badge
+                        variant="outline"
+                        className="border-violet-400/25 bg-violet-500/10 text-[10px] font-normal text-violet-200"
+                      >
+                        {canDownloadSingle ? 'Video + Playlist' : 'Playlist'}
+                      </Badge>
+                    </div>
+                    {effectivePlaylistMode === 'select' && activeSelectedIndices.length > 0 ? (
+                      <span className="font-mono text-[11px] text-cyan-300">
+                        items {activePlaylistRange}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+                    {canDownloadSingle
+                      ? 'This link points to a video inside a playlist. Choose whether to download just that video, pick specific ones, or download the whole playlist.'
+                      : 'Choose whether to pick specific videos from this playlist or download all of them.'}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {canDownloadSingle ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={effectivePlaylistMode === 'single' ? 'default' : 'outline'}
+                        className={cn(
+                          'h-8 gap-1.5 text-xs',
+                          effectivePlaylistMode !== 'single' && 'border-white/10 bg-white/[0.02] text-zinc-300',
+                        )}
+                        onClick={() => {
+                          setPlaylistMode('single');
+                          setError(null);
+                        }}
+                      >
+                        <Play className="size-3.5" />
+                        Only this video
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={effectivePlaylistMode === 'select' ? 'default' : 'outline'}
+                      className={cn(
+                        'h-8 gap-1.5 text-xs',
+                        effectivePlaylistMode !== 'select' && 'border-white/10 bg-white/[0.02] text-zinc-300',
+                      )}
+                      onClick={handleSelectVideosMode}
+                      disabled={previewLoading}
+                    >
+                      {previewLoading && effectivePlaylistMode === 'select' ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <ListChecks className="size-3.5" />
+                      )}
+                      Select videos
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={effectivePlaylistMode === 'all' ? 'default' : 'outline'}
+                      className={cn(
+                        'h-8 gap-1.5 text-xs',
+                        effectivePlaylistMode !== 'all' && 'border-white/10 bg-white/[0.02] text-zinc-300',
+                      )}
+                      onClick={() => {
+                        setPlaylistMode('all');
+                        setError(null);
+                      }}
+                    >
+                      <ListVideo className="size-3.5" />
+                      Entire playlist
+                    </Button>
+                  </div>
+                  {effectivePlaylistMode === 'select' ? (
+                    <p className="mt-2.5 text-[11px] text-zinc-400">
+                      {previewLoading
+                        ? 'Loading playlist entries…'
+                        : activePreviewPlaylist
+                          ? activeSelectedIndices.length > 0
+                            ? `${activeSelectedIndices.length} video${activeSelectedIndices.length === 1 ? '' : 's'} selected — adjust your selection in the preview below.`
+                            : 'Check the videos you want to download in the preview below.'
+                          : 'Click "Select videos" to load the playlist items.'}
+                    </p>
+                  ) : null}
+                </motion.div>
+              ) : null}
 
               {error ? (
                 <p className="mt-3 rounded-xl border border-red-400/25 bg-red-500/[0.07] px-3 py-2 text-xs text-red-300">
@@ -397,7 +629,13 @@ export function HomePage() {
                   Clear preview
                 </button>
               </div>
-              <PreviewResults items={preview} />
+              <PreviewResults
+                items={preview}
+                selectable={hasPlaylist && !stale}
+                selectedByUrl={selectedByUrl}
+                onSelectedChange={handlePlaylistSelectionChange}
+                highlightedVideoIdByUrl={highlightedVideoIdByUrl}
+              />
             </motion.div>
           ) : null}
 

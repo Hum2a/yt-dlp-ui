@@ -12,7 +12,7 @@ import {
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { cancelJob, deleteJob, type Job } from '@/api/client';
+import { cancelJob, deleteJob, postDownload, type Job } from '@/api/client';
 import { JobCard } from '@/components/JobCard';
 import { NumberTicker } from '@/components/bits/number-ticker';
 import { PageHeader } from '@/components/PageHeader';
@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { GooeyTabs } from '@/components/bits/gooey-tabs';
 import { useJobs } from '@/hooks/useJobs';
+import { useRuntime } from '@/hooks/useRuntime';
 import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -61,6 +62,7 @@ function StatCard({
 
 export function JobsPage() {
   const { jobs, error, loading, refresh, setJobs } = useJobs(1500);
+  const runtime = useRuntime();
   const [filter, setFilter] = useState<Filter>('all');
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -109,6 +111,19 @@ export function JobsPage() {
       window.alert(err instanceof Error ? err.message : 'Could not remove job');
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function onRetry(job: Job) {
+    setBusyId(job.id);
+    try {
+      const result = await postDownload({ urls: job.urls, options: job.options ?? {} });
+      setJobs((current) => [result.job, ...current]);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Could not retry job');
+    } finally {
+      setBusyId(null);
+      void refresh();
     }
   }
 
@@ -184,7 +199,13 @@ export function JobsPage() {
               exit={{ opacity: 0, scale: 0.98 }}
               transition={{ duration: 0.2 }}
             >
-              <JobCard job={job} onCancel={(id) => void onCancel(id)} onRemove={(id) => void onRemove(id)} />
+              <JobCard
+                job={job}
+                downloadDir={runtime?.download_dir ?? null}
+                onCancel={(id) => void onCancel(id)}
+                onRemove={(id) => void onRemove(id)}
+                onRetry={(item) => void onRetry(item)}
+              />
             </motion.div>
           ))}
         </AnimatePresence>

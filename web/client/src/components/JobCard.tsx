@@ -1,13 +1,16 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   Clock3,
+  Copy,
   FileAudio,
   FileVideo2,
   Gauge,
   ListVideo,
   Loader2,
+  RotateCcw,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -23,6 +26,7 @@ import {
   formatSpeed,
   hostOf,
 } from '@/lib/format';
+import { copyText, joinLocalPath } from '@/lib/path';
 import { cn } from '@/lib/utils';
 
 const STATUS: Record<
@@ -61,37 +65,97 @@ const STATUS: Record<
   },
 };
 
-function FileRow({ file }: { file: Job['files'][number] }) {
+function FileRow({
+  file,
+  downloadDir,
+}: {
+  file: Job['files'][number];
+  downloadDir?: string | null;
+}) {
+  const [copied, setCopied] = useState(false);
   const Icon = file.kind === 'audio' ? FileAudio : file.kind === 'video' ? FileVideo2 : DownloadIcon;
+  const localPath = downloadDir ? joinLocalPath(downloadDir, file.relpath) : file.relpath;
+
+  async function onCopyPath() {
+    const ok = await copyText(localPath);
+    if (!ok) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  }
+
   return (
-    <a
-      href={fileDownloadUrl(file.relpath)}
-      className="group flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 transition-colors hover:border-white/15 hover:bg-white/[0.05]"
-      download
-    >
-      <Icon className="size-4 shrink-0 text-zinc-400 group-hover:text-violet-300" />
-      <span className="min-w-0 flex-1 truncate text-xs text-zinc-300">{file.name}</span>
-      <span className="font-mono text-[11px] text-zinc-500">{formatBytes(file.size)}</span>
-      <DownloadIcon className="size-4 shrink-0 text-zinc-500 group-hover:text-white" />
-    </a>
+    <div className="group flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 transition-colors hover:border-white/15 hover:bg-white/[0.05]">
+      <a
+        href={fileDownloadUrl(file.relpath)}
+        className="flex min-w-0 flex-1 items-center gap-3"
+        download
+        title={`Download ${file.name}`}
+      >
+        <Icon className="size-4 shrink-0 text-zinc-400 group-hover:text-violet-300" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs text-zinc-300">{file.name}</p>
+          <p className="truncate font-mono text-[10px] text-zinc-500" title={localPath}>
+            {localPath}
+          </p>
+        </div>
+        <span className="shrink-0 font-mono text-[11px] text-zinc-500">{formatBytes(file.size)}</span>
+      </a>
+      <button
+        type="button"
+        onClick={() => void onCopyPath()}
+        title={`Copy path: ${localPath}`}
+        aria-label={`Copy path for ${file.name}`}
+        className={cn(
+          'inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] transition-colors',
+          copied
+            ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+            : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-white',
+        )}
+      >
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+        <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy path'}</span>
+      </button>
+      <a
+        href={fileDownloadUrl(file.relpath)}
+        download
+        aria-label={`Download ${file.name}`}
+        title={`Download ${file.name}`}
+        className="grid size-7 shrink-0 place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-white"
+      >
+        <DownloadIcon className="size-4" />
+      </a>
+    </div>
   );
 }
 
 export function JobCard({
   job,
+  downloadDir,
   onCancel,
   onRemove,
+  onRetry,
 }: {
   job: Job;
+  downloadDir?: string | null;
   onCancel: (id: string) => void;
   onRemove: (id: string) => void;
+  onRetry?: (job: Job) => void;
 }) {
   const [showLogs, setShowLogs] = useState(false);
+  const [urlCopied, setUrlCopied] = useState(false);
   const logRef = useRef<HTMLPreElement>(null);
   const status = STATUS[job.status];
   const active = job.status === 'running' || job.status === 'queued';
+  const canRetry = (job.status === 'failed' || job.status === 'cancelled') && job.urls.length > 0;
   const title = job.title ?? job.current_title ?? job.current_filename ?? job.urls[0] ?? 'Download';
   const files = job.files.filter((file) => file.kind !== 'other' || !file.name.endsWith('.log'));
+
+  async function onCopyUrls() {
+    const ok = await copyText(job.urls.join('\n'));
+    if (!ok) return;
+    setUrlCopied(true);
+    window.setTimeout(() => setUrlCopied(false), 1800);
+  }
 
   useEffect(() => {
     if (showLogs && logRef.current) {
@@ -151,6 +215,33 @@ export function JobCard({
             <span className={cn('size-1.5 rounded-full', status.dot, job.status === 'running' && 'animate-pulse')} />
             {status.label}
           </Badge>
+          {job.urls.length ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                'h-7 gap-1 px-2 text-[11px]',
+                urlCopied ? 'text-emerald-300' : 'text-zinc-400 hover:text-white',
+              )}
+              onClick={() => void onCopyUrls()}
+              title={job.urls.join('\n')}
+              aria-label="Copy source URL"
+            >
+              {urlCopied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+              <span className="hidden sm:inline">{urlCopied ? 'Copied' : 'URL'}</span>
+            </Button>
+          ) : null}
+          {canRetry && onRetry ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-[11px] text-violet-300 hover:text-white"
+              onClick={() => onRetry(job)}
+            >
+              <RotateCcw className="size-3.5" />
+              Retry
+            </Button>
+          ) : null}
           {active ? (
             <Button variant="ghost" size="sm" className="text-zinc-400 hover:text-white" onClick={() => onCancel(job.id)}>
               Cancel
@@ -210,7 +301,7 @@ export function JobCard({
         {files.length ? (
           <div className="space-y-1.5">
             {files.slice(0, 6).map((file) => (
-              <FileRow key={file.relpath} file={file} />
+              <FileRow key={file.relpath} file={file} downloadDir={downloadDir} />
             ))}
             {files.length > 6 ? (
               <p className="px-1 text-[11px] text-zinc-500">+{files.length - 6} more file(s)</p>

@@ -1,0 +1,57 @@
+name: Web UI Bug Report
+description: Report a bug in the React web UI or FastAPI server
+title: "[Web UI] "
+labels: ["bug", "web-ui"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly, including what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Paste URL ...
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Cockpit / Home
+        - Playlist detection / selection
+        - Jobs queue
+        - Library
+        - Terminal
+        - FastAPI server / API
+        - MCP server
+        - Deployment / Docker
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        OS:
+        Browser:
+        Node version:
+        Python version:
+        FFmpeg available: yes/no
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste any relevant console errors, API responses, or job logs.
+      render: shell

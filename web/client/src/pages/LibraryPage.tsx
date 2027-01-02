@@ -1,5 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Check,
+  Copy,
   FileAudio,
   FileVideo2,
   FileArchive,
@@ -25,6 +27,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { GooeyTabs } from '@/components/bits/gooey-tabs';
 import { formatBytes, formatRelative } from '@/lib/format';
+import { copyText, joinLocalPath } from '@/lib/path';
 import { cn } from '@/lib/utils';
 
 type Kind = 'all' | 'audio' | 'video' | 'other';
@@ -58,6 +61,16 @@ export function LibraryPage() {
   const [sort, setSort] = useState<Sort>('newest');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  async function onCopyPath(key: string, text: string) {
+    const ok = await copyText(text);
+    if (!ok) return;
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((current) => (current === key ? null : current));
+    }, 1800);
+  }
 
   const load = useCallback(async () => {
     try {
@@ -215,9 +228,26 @@ export function LibraryPage() {
 
       {data ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.015] px-3 py-2">
-          <p className="min-w-0 truncate font-mono text-[11px] text-zinc-500" title={data.dir}>
-            <span className="text-zinc-600">output/</span> {data.dir}
-          </p>
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="min-w-0 truncate font-mono text-[11px] text-zinc-500" title={data.dir}>
+              <span className="text-zinc-600">output/</span> {data.dir}
+            </p>
+            <button
+              type="button"
+              onClick={() => void onCopyPath('__dir__', data.dir)}
+              className={cn(
+                'inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[10px] transition-colors',
+                copiedKey === '__dir__'
+                  ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-white',
+              )}
+              title={`Copy folder path: ${data.dir}`}
+              aria-label="Copy output folder path"
+            >
+              {copiedKey === '__dir__' ? <Check className="size-3" /> : <Copy className="size-3" />}
+              {copiedKey === '__dir__' ? 'Copied' : 'Copy dir'}
+            </button>
+          </div>
           <div className="flex items-center gap-2">
             <span className="text-[11px] text-zinc-500">
               {visible.length} shown{selected.size ? ` · ${selected.size} selected (${formatBytes(selectedSize)})` : ''}
@@ -325,9 +355,26 @@ export function LibraryPage() {
                   </a>
                   <button
                     type="button"
+                    onClick={() =>
+                      void onCopyPath(file.relpath, data ? joinLocalPath(data.dir, file.relpath) : file.relpath)
+                    }
+                    className={cn(
+                      'inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] transition-colors',
+                      copiedKey === file.relpath
+                        ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                        : 'border-white/10 text-zinc-400 hover:border-white/20 hover:text-white',
+                    )}
+                    title={data ? joinLocalPath(data.dir, file.relpath) : file.relpath}
+                    aria-label={`Copy path for ${file.name}`}
+                  >
+                    {copiedKey === file.relpath ? <Check className="size-3" /> : <Copy className="size-3" />}
+                    {copiedKey === file.relpath ? 'Copied' : 'Path'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void remove([file.relpath])}
                     disabled={deleting}
-                    className="grid size-7 place-items-center rounded-lg border border-white/10 text-zinc-500 transition-colors hover:border-red-400/30 hover:text-red-300"
+                    className="grid size-7 shrink-0 place-items-center rounded-lg border border-white/10 text-zinc-500 transition-colors hover:border-red-400/30 hover:text-red-300"
                     aria-label={`Delete ${file.name}`}
                   >
                     <Trash2 className="size-3" />

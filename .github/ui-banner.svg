@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="yt-dlp-ui banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#07070d"/>
+      <stop offset="50%" stop-color="#0f0f1c"/>
+      <stop offset="100%" stop-color="#09131e"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="20%" cy="25%" r="55%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="82%" cy="72%" r="52%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#a78bfa"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="320" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#grid)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#glow1)"/>
+  <rect width="1200" height="320" rx="24" fill="url(#glow2)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="23.25" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="1.5"/>
+
+  <!-- Subtle top beam -->
+  <rect x="260" y="0" width="680" height="2" rx="1" fill="url(#accent)" opacity="0.85"/>
+
+  <!-- Icon mark -->
+  <g transform="translate(88, 92)">
+    <rect width="136" height="136" rx="32" fill="#131324" stroke="url(#accent)" stroke-opacity="0.55" stroke-width="1.5"/>
+    <path d="M68 34 L68 82" stroke="url(#accent)" stroke-width="9" stroke-linecap="round"/>
+    <path d="M46 64 L68 86 L90 64" fill="none" stroke="url(#accent)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M38 102 L98 102" stroke="#e4e4e7" stroke-opacity="0.85" stroke-width="7" stroke-linecap="round"/>
+  </g>
+
+  <!-- Title & tagline -->
+  <g transform="translate(264, 122)">
+    <text font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="68" font-weight="700" letter-spacing="-1.5" fill="#f4f4f5">
+      yt-dlp<tspan fill="url(#accent)">-ui</tspan>
+    </text>
+    <text y="48" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#a1a1aa">
+      A calm, local-first web cockpit for yt-dlp.
+    </text>
+
+    <!-- Feature pills -->
+    <g transform="translate(0, 78)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13" fill="#d4d4d8">
+      <rect x="0" y="0" width="132" height="32" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.12"/>
+      <text x="66" y="21" text-anchor="middle">React + Vite</text>
+
+      <rect x="146" y="0" width="120" height="32" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.12"/>
+      <text x="206" y="21" text-anchor="middle">FastAPI</text>
+
+      <rect x="280" y="0" width="154" height="32" rx="16" fill="#8b5cf6" fill-opacity="0.14" stroke="#8b5cf6" stroke-opacity="0.35"/>
+      <text x="357" y="21" text-anchor="middle" fill="#ddd6fe">Playlist Picker</text>
+
+      <rect x="448" y="0" width="144" height="32" rx="16" fill="#22d3ee" fill-opacity="0.12" stroke="#22d3ee" stroke-opacity="0.35"/>
+      <text x="520" y="21" text-anchor="middle" fill="#cffafe">Live Jobs + CLI</text>
+
+      <rect x="606" y="0" width="132" height="32" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.12"/>
+      <text x="672" y="21" text-anchor="middle">MCP Ready</text>
+    </g>
+  </g>
+</svg>
