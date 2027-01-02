@@ -6,7 +6,12 @@ tests never enable the login gate for the rest of the suite.
 
 from __future__ import annotations
 
-from app.main import _resolve_auth
+from app.main import (
+    _SESSION_COOKIE,
+    _make_session_token,
+    _resolve_auth,
+    _verify_session_token,
+)
 
 
 def test_healthz_is_open(client):
@@ -113,3 +118,63 @@ def test_auth_needs_both_separate_variables(monkeypatch):
     monkeypatch.setenv('YTDLP_AUTH_USER', 'humza')
     monkeypatch.delenv('YTDLP_AUTH_PASS', raising=False)
     assert _resolve_auth() is None
+
+
+def test_session_token_roundtrip_and_tamper_rejection():
+    auth = ('humza', 's3cret')
+    token = _make_session_token(auth)
+
+    assert _verify_session_token(token, auth) is True
+    assert _verify_session_token(token, ('humza', 'wrong')) is False
+    assert _verify_session_token(token + 'x', auth) is False
+    assert _verify_session_token(_make_session_token(auth, now=0), auth) is False
+    assert _verify_session_token('not-a-token', auth) is False
+
+
+def test_login_logout_flow_sets_and_clears_session_cookie(client, monkeypatch):
+    monkeypatch.setattr('app.main._AUTH', ('humza', 's3cret'))
+
+    # Unauthenticated API call returns JSON 401 WITHOUT WWW-Authenticate header
+    unauth = client.get('/api/jobs')
+    assert unauth.status_code == 401
+    assert 'www-authenticate' not in unauth.headers
+    assert unauth.json() == {'detail': 'Authentication required.'}
+
+    # Auth status endpoint stays reachable
+    status = client.get('/api/auth/status').json()
+    assert status == {'ok': True, 'auth_enabled': True, 'authenticated': False, 'user': None}
+
+    # Bad password fails cleanly with JSON 401 and no Basic alert header
+    bad = client.post('/api/auth/login', json={'username': 'humza', 'password': 'wrong'})
+    assert bad.status_code == 401
+    assert 'www-authenticate' not in bad.headers
+
+    # Valid login sets HttpOnly cookie and unlocks API routes
+    good = client.post('/api/auth/login', json={'username': 'humza', 'password': 's3cret'})
+    assert good.status_code == 200
+    assert good.json() == {'ok': True, 'user': 'humza'}
+    assert _SESSION_COOKIE in good.cookies
+
+    status_after = client.get('/api/auth/status').json()
+    assert status_after['authenticated'] is True
+    assert status_after['user'] == 'humza'
+    assert client.get('/api/jobs').status_code == 200
+
+    # Logout clears the session
+    out = client.post('/api/auth/logout')
+    assert out.status_code == 200
+    assert client.get('/api/jobs').status_code == 401
+
+
+def test_unauthenticated_html_route_serves_spa_for_login_page(client, monkeypatch, tmp_path):
+    dist = tmp_path / 'dist'
+    dist.mkdir()
+    (dist / 'index.html').write_text('<html>login-spa</html>', encoding='utf-8')
+    monkeypatch.setattr('app.main._DIST', dist)
+    monkeypatch.setattr('app.main._AUTH', ('humza', 's3cret'))
+
+    response = client.get('/jobs')
+
+    assert response.status_code == 200
+    assert 'login-spa' in response.text
+    assert 'www-authenticate' not in response.headers

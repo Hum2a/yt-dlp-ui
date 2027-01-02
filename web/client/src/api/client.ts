@@ -25,6 +25,7 @@ function detailMessage(detail: unknown, fallback: string): string {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_PREFIX}${path}`, {
+    credentials: 'include',
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -36,6 +37,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(detailMessage(data.detail, res.statusText || 'Request failed'));
   }
   return data as T;
+}
+
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+export type AuthStatus = {
+  ok: boolean;
+  auth_enabled: boolean;
+  authenticated: boolean;
+  user: string | null;
+};
+
+export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {
+  return request<AuthStatus>('/auth/status', { signal });
+}
+
+export async function postLogin(username: string, password: string): Promise<{ ok: boolean; user: string | null }> {
+  return request<{ ok: boolean; user: string | null }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function postLogout(): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/auth/logout', { method: 'POST' });
 }
 
 // ---------------------------------------------------------------------------

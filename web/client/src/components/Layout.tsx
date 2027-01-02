@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Folder,
   Gauge,
+  LogOut,
   Menu,
   Settings2,
   Subtitles,
@@ -189,7 +190,15 @@ function ApiBadge({ reachable }: { reachable: boolean | null }) {
   );
 }
 
-export function Layout() {
+export function Layout({
+  authEnabled = false,
+  authUser = null,
+  onLogout,
+}: {
+  authEnabled?: boolean;
+  authUser?: string | null;
+  onLogout?: () => void;
+} = {}) {
   const api = useApiStatus();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -266,6 +275,18 @@ export function Layout() {
                 yt-dlp docs
                 <ChevronRight className="ml-auto size-3.5" />
               </a>
+              {authEnabled && onLogout ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onLogout}
+                  className="w-full justify-start text-zinc-400 hover:text-white"
+                >
+                  <LogOut className="size-3.5" />
+                  <span className="truncate">Sign out{authUser ? ` (${authUser})` : ''}</span>
+                </Button>
+              ) : null}
             </div>
           </aside>
 
