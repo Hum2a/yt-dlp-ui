@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Folder,
   Gauge,
+  KeyRound,
   LogOut,
   Menu,
   Settings2,
@@ -53,6 +54,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     title: 'Power tools',
     items: [
       { to: '/terminal', label: 'CLI', icon: Terminal },
+      { to: '/tokens', label: 'MCP tokens', icon: KeyRound },
       { to: '/faq', label: 'CLI reference', icon: BookOpen },
     ],
   },

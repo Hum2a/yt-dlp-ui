@@ -10,6 +10,7 @@ import { HomePage } from './pages/HomePage';
 import { JobsPage } from './pages/JobsPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { LoginPage } from './pages/LoginPage';
+import { McpTokensPage } from './pages/McpTokensPage';
 import { NetworkPage } from './pages/NetworkPage';
 import { SubtitlesPage } from './pages/SubtitlesPage';
 import { TerminalPage } from './pages/TerminalPage';
@@ -75,6 +76,7 @@ export default function App() {
         <Route path="jobs" element={<JobsPage />} />
         <Route path="library" element={<LibraryPage />} />
         <Route path="terminal" element={<TerminalPage />} />
+        <Route path="tokens" element={<McpTokensPage />} />
         <Route path="faq" element={<FeaturesFaqPage />} />
         <Route path="formats" element={<FormatsPage />} />
         <Route path="subtitles" element={<SubtitlesPage />} />

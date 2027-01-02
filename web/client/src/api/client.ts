@@ -321,3 +321,45 @@ export async function postTerminalRun(line: string): Promise<TerminalRunResponse
     body: JSON.stringify({ line }),
   });
 }
+
+// ---------------------------------------------------------------------------
+// MCP tokens
+// ---------------------------------------------------------------------------
+
+export type McpTokenEntry = {
+  agent: string;
+  scopes: string[];
+};
+
+export type McpTokenListResponse = {
+  ok: boolean;
+  endpoint: string;
+  tokens: McpTokenEntry[];
+};
+
+export type McpTokenCreateResponse = {
+  ok: boolean;
+  action: 'created' | 'rotated';
+  agent: string;
+  scopes: string[];
+  token: string;
+  endpoint: string;
+};
+
+export async function fetchMcpTokens(): Promise<McpTokenListResponse> {
+  return request<McpTokenListResponse>('/mcp/tokens');
+}
+
+export async function createMcpToken(body: {
+  agent: string;
+  scopes: string[];
+}): Promise<McpTokenCreateResponse> {
+  return request<McpTokenCreateResponse>('/mcp/tokens', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export async function revokeMcpToken(agent: string): Promise<void> {
+  await request(`/mcp/tokens/${encodeURIComponent(agent)}`, { method: 'DELETE' });
+}

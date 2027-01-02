@@ -28,6 +28,7 @@ from starlette.routing import Route  # noqa: E402
 from app.download import router as download_router  # noqa: E402
 from app.files import router as files_router  # noqa: E402
 from app.mcp_server import mcp_runtime  # noqa: E402
+from app.mcp_tokens import router as mcp_tokens_router  # noqa: E402
 from app.preview import router as preview_router  # noqa: E402
 from app.terminal import router as terminal_router  # noqa: E402
 
@@ -244,6 +245,7 @@ app.include_router(terminal_router, prefix='/api')
 app.include_router(download_router, prefix='/api')
 app.include_router(preview_router, prefix='/api')
 app.include_router(files_router, prefix='/api')
+app.include_router(mcp_tokens_router, prefix='/api')
 
 
 class _McpAsgiApp:
